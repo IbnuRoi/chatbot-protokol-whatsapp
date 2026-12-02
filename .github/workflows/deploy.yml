@@ -60,10 +60,34 @@ jobs:
           VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
         run: |
+          CLEAN_HOST="$(printf '%s' "$VPS_HOST" | tr -d ' \t\r\n')"
+          CLEAN_PORT="$(printf '%s' "$VPS_PORT" | tr -d ' \t\r\n')"
+
+          if echo "$CLEAN_HOST" | grep -qE '@|://'; then
+            echo "ERROR: Secret VPS_HOST harus berisi IP atau domain saja (contoh: 103.67.78.54), tanpa user@ atau https://."
+            exit 1
+          fi
+
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -p "$VPS_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+          if ! ssh-keygen -y -f ~/.ssh/id_deploy >/dev/null 2>&1; then
+            echo "ERROR: Format VPS_SSH_KEY tidak valid atau masih memiliki passphrase. Pastikan menyalin seluruh isi PRIVATE KEY (bukan .pub) dengan passphrase kosong."
+            exit 1
+          fi
+
+          if ! timeout 10 bash -c "cat < /dev/null > /dev/tcp/${CLEAN_HOST}/${CLEAN_PORT}" 2>/dev/null; then
+            echo "ERROR: Port SSH ${CLEAN_PORT} pada host ${CLEAN_HOST} tidak dapat dijangkau (timeout/diblokir firewall) dari runner GitHub Actions."
+            echo "Solusi: Buka/izinkan port SSH ${CLEAN_PORT} di firewall/VPS untuk GitHub Actions, pastikan secret VPS_PORT sesuai, atau gunakan GitHub Actions Self-Hosted Runner di VPS."
+            exit 1
+          fi
+
+          ssh-keyscan -T 15 -p "$CLEAN_PORT" -H "$CLEAN_HOST" > ~/.ssh/known_hosts
+          if [ ! -s ~/.ssh/known_hosts ]; then
+            echo "ERROR: ssh-keyscan gagal mengambil host key SSH dari ${CLEAN_HOST}:${CLEAN_PORT}."
+            exit 1
+          fi
 
       - name: Run deploy script on VPS
         env:
@@ -73,13 +97,17 @@ jobs:
           APP_DIR: ${{ vars.VPS_APP_DIR || '/home/gatsu51/app/chatbot-protokol-whatsapp' }}
           PM2_NAME: ${{ vars.PM2_APP_NAME || 'chatbot-protokol-wa' }}
         run: |
+          CLEAN_HOST="$(printf '%s' "$VPS_HOST" | tr -d ' \t\r\n')"
+          CLEAN_PORT="$(printf '%s' "$VPS_PORT" | tr -d ' \t\r\n')"
+          CLEAN_USER="$(printf '%s' "$VPS_USER" | tr -d ' \t\r\n')"
+
           tr -d '\r' < scripts/deploy.sh | ssh \
             -i ~/.ssh/id_deploy \
-            -p "$VPS_PORT" \
+            -p "$CLEAN_PORT" \
             -o BatchMode=yes \
             -o ConnectTimeout=20 \
             -o StrictHostKeyChecking=yes \
-            "${VPS_USER}@${VPS_HOST}" \
+            "${CLEAN_USER}@${CLEAN_HOST}" \
             "APP_DIR='${APP_DIR}' PM2_NAME='${PM2_NAME}' bash -s"
 
       - name: Cleanup SSH key
