@@ -4,7 +4,7 @@ import { Prisma, letters } from '@prisma/client';
 import { pdfService } from './pdfService';
 import { SuratDraftData } from './sessionService';
 import { cleanHtml, formatCombinedPic, formatNoteHtml, generateLetterFileName, splitPicNameAndPhone, sanitizePlaceEvent, formatInitialEventTitle, buildNarasiPenayanganTap, cleanPhoneNumber, normalizeUnicodeText, toStandardIndonesianPhone, buildStandardPicJson } from '../utils/textHelper';
-import { parseIndonesianDateToDate, formatTanggalIndo, parseIndonesianTimeToDates, parseIndonesianDateEventRange, isValidDate, extractWaktuAcaraFromText } from '../utils/dateHelper';
+import { parseIndonesianDateToDate, formatTanggalIndo, parseIndonesianTimeToDates, parseLetterEventDates, isValidDate, extractWaktuAcaraFromText } from '../utils/dateHelper';
 import { generateEventTitleFromSurat, generateSubjectSummary } from './aiService';
 import { syncTableSequence, isDuplicateKeyError } from '../database/sequenceSync';
 
@@ -29,6 +29,7 @@ export interface SuratRegistrationResult {
   }>;
   isTapCategory?: boolean;
   isLpCategory?: boolean;
+  isAuWithoutDate?: boolean;
   narasiPenayangan?: string;
 }
 
@@ -494,16 +495,11 @@ export class SuratService {
       }
 
       // Parse tanggal acara/event jika ada (termasuk kemungkinan rentang tanggal)
-      const dateEventRange = parseIndonesianDateEventRange(draft.extractedData.dateEvent);
-      let parsedDateEvent: Date | null = isValidDate(dateEventRange.startDate) ? dateEventRange.startDate : null;
-      let parsedDateEventEnd: Date | null = isValidDate(dateEventRange.endDate) ? dateEventRange.endDate : null;
-
-      if (!parsedDateEvent && draft.extractedData.dateEvent) {
-        const parsed = new Date(draft.extractedData.dateEvent);
-        if (isValidDate(parsed)) {
-          parsedDateEvent = parsed;
-        }
-      }
+      const {
+        startDate: parsedDateEvent,
+        endDate: parsedDateEventEnd,
+        hasValidStartDate,
+      } = parseLetterEventDates(draft.extractedData.dateEvent);
 
       // Ekstrak string jam acara (prioritaskan timeEvent, jika kosong atau strip ambil dari dateEvent)
       let rawTimeStr = (draft.extractedData.timeEvent || '').trim();
@@ -549,6 +545,8 @@ export class SuratService {
       ).toUpperCase().trim();
       const isTapCategory = rawKategori === 'TAP' || (draft.nomorAgenda || '').toUpperCase().includes('/TAP/');
       const isLpCategory = rawKategori === 'LP' || (draft.nomorAgenda || '').toUpperCase().includes('/LP/');
+      const isAuCategory = rawKategori === 'AU' || (draft.nomorAgenda || '').toUpperCase().includes('/AU/');
+      const isAuWithoutDate = isAuCategory && !hasValidStartDate;
 
       // Khusus kategori TAP, pastikan narasi penayangan ("akan ditayangkan pada ...") disertakan pada perihal jika ada info tanggal
       if (isTapCategory && finalPerihal !== '-' && !finalPerihal.toLowerCase().includes('ditayangkan')) {
@@ -787,12 +785,14 @@ export class SuratService {
       }
 
       // Otomatis masukkan ke jadwal kegiatan (tabel events) walaupun belum ada lembar disposisi
-      // Khusus surat kategori LP dan TAP: JANGAN langsung masukkan ke tabel events (hanya diarsipkan ke tabel letters)
+      // Kecuali:
+      // - Kategori LP (Laporan) dan TAP (Video Ucapan)
+      // - Kategori AU (Audiensi) yang tidak mencantumkan tanggal acara
       let createdEvent: any = null;
       let eventTimeStart: Date | null = null;
       let eventTimeFinish: Date | null = null;
 
-      const shouldCreateEvent = !isLpCategory && !isTapCategory;
+      const shouldCreateEvent = !isLpCategory && !isTapCategory && !isAuWithoutDate;
 
       if (shouldCreateEvent) {
         try {
@@ -1012,6 +1012,8 @@ export class SuratService {
         console.log(`[SuratService] Surat ${surat.agenda_number} adalah kategori LP (Laporan). Hanya dimasukkan ke tabel letters, tidak dibuatkan jadwal di tabel events.`);
       } else if (isTapCategory) {
         console.log(`[SuratService] Surat ${surat.agenda_number} adalah kategori TAP (Video Ucapan). Tidak dibuatkan jadwal di tabel events.`);
+      } else if (isAuWithoutDate) {
+        console.log(`[SuratService] Surat ${surat.agenda_number} adalah kategori AU (Audiensi) tanpa tanggal acara. Hanya disimpan ke tabel letters, tidak dibuatkan jadwal di tabel events.`);
       }
     }
 
@@ -1032,6 +1034,8 @@ export class SuratService {
           ? 'Dokumen Laporan (LP) berhasil disimpan ke arsip surat (tidak dijadwalkan otomatis ke kalender kegiatan).'
           : isTapCategory
           ? 'Surat kategori TAP berhasil disimpan ke sistem (tidak dijadwalkan otomatis ke kalender kegiatan).'
+          : isAuWithoutDate
+          ? 'Surat kategori AU tanpa tanggal acara berhasil disimpan ke arsip surat (belum dimasukkan ke jadwal kegiatan).'
           : 'Surat berhasil disimpan ke sistem.',
         nomorAgenda: surat.agenda_number,
         suratId: Number(surat.id),
@@ -1043,6 +1047,7 @@ export class SuratService {
         conflictingEvents,
         isTapCategory,
         isLpCategory,
+        isAuWithoutDate,
         narasiPenayangan: isTapCategory
           ? buildNarasiPenayanganTap({
               dateEvent: draft.extractedData.dateEvent,

@@ -631,7 +631,7 @@ export class JadwalService {
     return {
       id: Number(event.id),
       namaKegiatan: cleanTitle,
-      tanggalKegiatan: tglKegiatan || this.getTodayString(),
+      tanggalKegiatan: tglKegiatan || '',
       waktuMulai,
       waktuSelesai,
       sampaiSelesai,
@@ -1100,7 +1100,7 @@ export class JadwalService {
     const threshold = Math.max(30, maxScore * 0.35);
 
     return filtered
-      .filter((s) => s.totalScore >= threshold && (!onlyDiagendakan || s.item.statusDisposisiCode === 1))
+      .filter((s) => Boolean(s.item.tanggalKegiatan) && s.totalScore >= threshold && (!onlyDiagendakan || s.item.statusDisposisiCode === 1))
       .slice(0, limit)
       .map((s) => s.item);
   }

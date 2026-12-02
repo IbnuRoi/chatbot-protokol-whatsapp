@@ -1390,7 +1390,7 @@ Pahami isi dokumen surat resmi di bawah ini secara cermat dari bagian KOP SURAT 
    - "picName": "nama lengkap orang PIC / Narahubung / Contact Person jika tertera di alinea penutup surat (CONTOH: 'Sdr. Ahmad Fauzi' atau 'Budi Santoso'). BUKAN nomor telepon! Jika tidak ada, isi '-'"
    - "picPhoneNumber": "nomor HP / telepon / WhatsApp dari PIC (CONTOH: '081234567890' atau '+6281234567890'). HANYA digit nomor kontak! Jika tidak ada, isi '-'"
    - "picPengirim": "gabungan nama PIC dan nomor telepon (CONTOH: 'Ahmad Fauzi (081234567890)'). Jika tidak ada, isi '-'"
-   - "dateEvent": "hari/tanggal pelaksanaan acara/kegiatan yang disebutkan di dalam isi surat (CONTOH: 'Senin, 20 Oktober 2026' atau '20 Oktober 2026' atau '25 - 27 November 2026'). BUKAN tanggal surat dibuat! Jika surat tidak memuat tanggal acara, isi '-'"
+   - "dateEvent": "hari/tanggal pelaksanaan acara/kegiatan yang disebutkan di dalam isi surat (CONTOH: 'Senin, 20 Oktober 2026' atau '20 Oktober 2026' atau '25 - 27 November 2026'). BUKAN tanggal surat dibuat! Jika surat tidak memuat tanggal acara, isi '-'. KHUSUS kategori AU (Audiensi): jika surat hanya memohon kesediaan waktu/jadwal pimpinan tanpa mencantumkan tanggal pelaksanaan audiensi secara eksplisit, WAJIB isi '-' (JANGAN mengambil tanggal surat atau tanggal referensi lain)!"
    - "timeEvent": "jam/waktu mulai dan/atau selesai pelaksanaan acara/kegiatan yang tercantum di dalam surat (CONTOH: '09.00 WIB' atau '08.30 - 12.00 WIB' atau '13.00 WIB s.d. selesai' atau '10.00 WITA'). Jika surat tidak memuat jam acara, isi '-'"
    - "placeEvent": "lokasi/tempat diselenggarakannya acara/kegiatan yang tercantum di dalam isi surat (CONTOH: 'Hotel Bidakara Jakarta' atau 'Ruang Rapat Ali Sadikin Lantai 2' atau 'Aplikasi Zoom Meeting / Daring'). SANGAT PENTING: JANGAN PERNAH mengisi placeEvent dengan teks perihal atau nama acara! HANYA lokasi fisik/daring acara! Jika tidak ada, WAJIB ISI '-'"
 
@@ -1582,7 +1582,7 @@ Bacalah seluruh isi dokumen surat dinas terlampir secara teliti dan menyeluruh d
    - "picName": "nama lengkap orang PIC / Narahubung / Contact Person jika tertera di alinea penutup surat (CONTOH: 'Sdr. Ahmad Fauzi' atau 'Budi Santoso'). BUKAN nomor telepon! Jika tidak ada, isi '-'"
    - "picPhoneNumber": "nomor HP / telepon / WhatsApp dari PIC yang tertera di gambar (CONTOH: '081234567890' atau '+6281234567890'). HANYA digit nomor kontak! Jika tidak ada, isi '-'"
    - "picPengirim": "gabungan nama PIC dan nomor telepon (CONTOH: 'Ahmad Fauzi (081234567890)'). Jika tidak ada, isi '-'"
-   - "dateEvent": "hari/tanggal pelaksanaan acara/kegiatan yang disebutkan di dalam isi surat pada gambar (CONTOH: 'Senin, 20 Oktober 2026' atau '20 Oktober 2026' atau '25 - 27 November 2026'). BUKAN tanggal pembuatan surat! Jika surat tidak memuat tanggal acara, isi '-'"
+   - "dateEvent": "hari/tanggal pelaksanaan acara/kegiatan yang disebutkan di dalam isi surat pada gambar (CONTOH: 'Senin, 20 Oktober 2026' atau '20 Oktober 2026' atau '25 - 27 November 2026'). BUKAN tanggal pembuatan surat! Jika surat tidak memuat tanggal acara, isi '-'. KHUSUS kategori AU (Audiensi): jika surat hanya memohon kesediaan waktu/jadwal pimpinan tanpa mencantumkan tanggal pelaksanaan audiensi secara eksplisit, WAJIB isi '-' (JANGAN mengambil tanggal surat atau tanggal referensi lain)!"
    - "timeEvent": "jam/waktu mulai dan/atau selesai pelaksanaan acara/kegiatan yang tercantum di dalam gambar surat (CONTOH: '09.00 WIB' atau '08.30 - 12.00 WIB' atau '13.00 WIB s.d. selesai' atau '10.00 WITA'). Jika surat tidak memuat jam acara, isi '-'"
    - "placeEvent": "lokasi/tempat diselenggarakannya acara/kegiatan yang tercantum di dalam gambar surat (CONTOH: 'Hotel Bidakara Jakarta' atau 'Ruang Rapat Ali Sadikin Lantai 2' atau 'Aplikasi Zoom Meeting / Daring'). SANGAT PENTING: JANGAN PERNAH mengisi placeEvent dengan teks perihal atau nama acara! HANYA nama tempat/lokasi fisik/daring acara! Jika tidak ada, WAJIB ISI '-'"
 
@@ -2269,7 +2269,7 @@ PANDUAN EKSTRAKSI FORMULIR LEMBAR DISPOSISI KEMNAKER:
 1. "isDisposisi": boolean (true jika dokumen adalah formulir lembar disposisi).
 2. "sifat": sifat dokumen jika dicentang ("Rahasia", "Penting/Segera", "Biasa", "Tembusan").
 3. "nomorAgenda": nomor agenda disposisi pada kolom "Nomor Agenda" (misal: "${sampleAgenda}"). JANGAN mengambil nomor surat pengirim!
-4. "tanggalDisposisi": tanggal di sebelah kanan nomor agenda pada kolom "Tanggal :" (misal: "8 September 2026").
+4. "tanggalDisposisi": selalu isi "${this.getTodayFormatted()}" (tanggal hari ini saat disposisi diinput; jangan mengambil tanggal yang tertulis di lembar disposisi).
 5. "nomorSurat": nomor surat dinas pengirim pada baris "Nomor / Tanggal :" (misal: "Panasonic.2026").
 6. "tanggalSurat": tanggal surat dinas pengirim di sebelah kanan nomor surat (misal: "3 September 2026").
 7. "asalSurat": nama / instansi pengirim surat pada baris "Asal surat :" (misal: "Mohammad Arif Rachmat Gobel - Direktur Panasonic Gobel Indonesia").
@@ -2436,12 +2436,9 @@ PANDUAN EKSTRAKSI KETAT:
 1. SIFAT DOKUMEN (Lihat 4 kotak paling atas pada Gambar 1):
    Pilihan: "Rahasia", "Penting/Segera", "Biasa", "Tembusan".
    - ATURAN KETAT: KEEMPAT KOTAK SIFAT SERING KALI KOSONG SEMUA! Hanya pilih jika di dalam salah satu kotak tersebut ada tanda centang/silang TINTA PULPEN yang nyata. Jika keempat kotak kosong, WAJIB isi "sifat": "-"! JANGAN PERNAH menebak "Penting/Segera"!
-2. TABEL IDENTITAS SURAT & TANGGAL DISPOSISI (Lihat Gambar 1 & paraf bawah Gambar 4):
+2. TABEL IDENTITAS SURAT (Lihat Gambar 1):
    - "nomorAgenda": nomor pada kolom "Nomor Agenda" (misal: "${sampleAgenda}"). JANGAN mengambil nomor surat pengirim!
-   - "tanggalDisposisi":
-     * UTAMA: Baca nilai pada kolom "Tanggal :" yang berada DI SEBELAH KANAN BARIS "Nomor Agenda" (di atas garis pemisah "Nomor / Tanggal"). Contoh: "20 November 2026", "24 November 2026".
-     * CADANGAN: Hanya jika kolom "Tanggal :" di kanan Nomor Agenda benar-benar kosong/strip ("-"), baca tulisan tangan paraf tanggal di pojok bawah halaman (misal "G 20/11" -> "20/11").
-     * DILARANG KERAS: JANGAN gunakan tanggal hari ini (tanggal upload), JANGAN ambil tanggal pada baris "Nomor / Tanggal :" (itu adalah tanggalSurat), dan JANGAN ambil tanggal kegiatan (itu adalah tanggalAcara). Jika keduanya tidak tertulis di dokumen, isi "-".
+   - "tanggalDisposisi": selalu isi "${this.getTodayFormatted()}" (tanggal hari ini saat disposisi diupload; sistem menggunakan tanggal upload hari ini, bukan tanggal yang tertulis di lembar disposisi).
    - "nomorSurat": nomor surat dinas pengirim pada baris "Nomor / Tanggal :".
    - "tanggalSurat": tanggal surat dinas pengirim di sisi kanan baris "Nomor / Tanggal :".
    - "asalSurat": pengirim surat pada baris "Asal surat :".
@@ -2505,7 +2502,7 @@ OUTPUT FORMAT: Kembalikan HANYA JSON valid tanpa blok markdown:
   "isDisposisi": true,
   "sifat": "-",
   "nomorAgenda": "${sampleAgenda}",
-  "tanggalDisposisi": "17 November 2026",
+  "tanggalDisposisi": "${this.getTodayFormatted()}",
   "nomorSurat": "B/123/XI/2026",
   "tanggalSurat": "13 November 2026",
   "asalSurat": "Nama Pengirim - Instansi",
@@ -2521,52 +2518,7 @@ OUTPUT FORMAT: Kembalikan HANYA JSON valid tanpa blok markdown:
 }`;
 
         const rawText = await this.callVisionModel(prompt, imagePayloads, model, 1500);
-        const parsed = this.parseDisposisiResponse(rawText, originalFileName, fallbackDocText, scope);
-
-        // Safeguard khusus tanggal: jika AI mengembalikan persis tanggal hari ini (WIB),
-        // verifikasi ulang secara terfokus HANYA pada Gambar 1 (Header Tanggal) & Gambar Paraf bawah
-        // agar tidak pernah kecolongan tanggal saat upload / halusinasi tanggal hari ini.
-        const todayWib = this.getTodayFormatted();
-        if (
-          parsed.tanggalDisposisi &&
-          parsed.tanggalDisposisi.toLowerCase() === todayWib.toLowerCase() &&
-          imagePayloads.length > 0
-        ) {
-          try {
-            const verifyPayloads = isCropped5
-              ? [imagePayloads[0], imagePayloads[4]]
-              : isCropped4
-                ? [imagePayloads[0], imagePayloads[3]]
-                : [imagePayloads[0]];
-            const verifyPrompt = `Fokus HANYA memeriksa tanggal pada dokumen lembar disposisi ini.
-Baca:
-1. "tanggalHeader": teks tanggal persis di kolom "Tanggal :" sebelah kanan baris "Nomor Agenda" (di bagian atas Gambar 1). Jika kosong, isi "-".
-2. "tanggalParaf": tulisan tangan paraf tanggal di bagian bawah halaman (jika ada, misal "20/11"), jika tidak ada isi "-".
-JANGAN gunakan tanggal baris "Nomor / Tanggal" (tanggal surat) dan JANGAN mengarang tanggal hari ini.
-Kembalikan HANYA JSON: {"tanggalHeader":"...","tanggalParaf":"..."}`;
-            const vRaw = await this.callVisionModel(verifyPrompt, verifyPayloads, model, 200);
-            const vClean = vRaw.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
-            const vMatch = vClean.match(/\{[\s\S]*\}/);
-            if (vMatch) {
-              const vJson = JSON.parse(vMatch[0]);
-              const headerTgl = String(vJson.tanggalHeader || '').trim();
-              const parafTgl = String(vJson.tanggalParaf || '').trim();
-              const candidateTgl = headerTgl && headerTgl !== '-' ? headerTgl : (parafTgl && parafTgl !== '-' ? parafTgl : '');
-              const agendaYearMatch = (parsed.nomorAgenda || '').match(/\b(20\d{2})\b/);
-              const refYear = agendaYearMatch ? parseInt(agendaYearMatch[1], 10) : undefined;
-              if (!candidateTgl) {
-                parsed.tanggalDisposisi = '-';
-              } else {
-                const parsedVer = parseIndonesianDateToDate(candidateTgl, refYear);
-                if (parsedVer && isValidDate(parsedVer)) {
-                  parsed.tanggalDisposisi = formatTanggalIndo(parsedVer, false);
-                }
-              }
-            }
-          } catch {}
-        }
-
-        return parsed;
+        return this.parseDisposisiResponse(rawText, originalFileName, fallbackDocText, scope);
       } catch (err) {
         console.warn(`[AiService ${scope}] Ekstraksi Vision AI disposisi (${model}) gagal:`, err);
       } finally {
@@ -2614,53 +2566,10 @@ Kembalikan HANYA JSON: {"tanggalHeader":"...","tanggalParaf":"..."}`;
 
     const cleanAgenda = String(parsed.nomorAgenda || '').trim();
     const rawTanggalSurat = String(parsed.tanggalSurat || '').trim() || '-';
-    const refYearMatch =
-      cleanAgenda.match(/\b(20\d{2})\b/) ||
-      rawTanggalSurat.match(/\b(20\d{2})\b/);
-    const referenceYear = refYearMatch ? parseInt(refYearMatch[1], 10) : undefined;
 
-    // Ekstrak tanggal lembar disposisi secara akurat (TIDAK boleh fallback ke tanggal upload/input)
-    let rawTgl = String(parsed.tanggalDisposisi || '').trim();
-    if (
-      !rawTgl ||
-      rawTgl === '-' ||
-      /^(?:tidak\s+ada|belum\s+ada|null|undefined|kosong|-)$/i.test(rawTgl)
-    ) {
-      rawTgl = '';
-    }
-
-    // Jika sourceDocumentText (Halaman 1) tersedia, cari tanggal disposisi dari teks halaman 1 jika rawTgl kosong
-    // atau jika rawTgl bernilai tanggal hari ini (WIB) padahal teks halaman 1 memuat tanggal lain
-    if (sourceDocumentText) {
-      const extractedFromDoc = this.extractTanggalDisposisiFromText(sourceDocumentText, referenceYear);
-      if (extractedFromDoc) {
-        if (!rawTgl) {
-          rawTgl = extractedFromDoc;
-        } else {
-          const todayFormatted = this.getTodayFormatted();
-          if (
-            rawTgl.toLowerCase() === todayFormatted.toLowerCase() &&
-            extractedFromDoc.toLowerCase() !== todayFormatted.toLowerCase()
-          ) {
-            console.log(
-              `[AiService] Tanggal AI (${rawTgl}) sama dengan tanggal hari ini saat upload, mengutamakan tanggal dari lembar disposisi: ${extractedFromDoc}`
-            );
-            rawTgl = extractedFromDoc;
-          }
-        }
-      }
-    }
-
-    // Format tanggal disposisi ke format standar bahasa Indonesia
-    let finalTanggalDisposisi = '-';
-    if (rawTgl && rawTgl !== '-') {
-      const parsedDateObj = parseIndonesianDateToDate(rawTgl, referenceYear);
-      if (parsedDateObj && isValidDate(parsedDateObj)) {
-        finalTanggalDisposisi = formatTanggalIndo(parsedDateObj, false);
-      } else {
-        finalTanggalDisposisi = rawTgl;
-      }
-    }
+    // Tanggal disposisi SELALU menggunakan tanggal hari ini (WIB) saat berkas diupload/diinput,
+    // bukan tanggal yang tercantum di lembar disposisi maupun tanggal surat masuk.
+    const finalTanggalDisposisi = this.getTodayFormatted();
 
     // Pembersihan artefak atau paraf yang salah terbaca pada kolom catatan (misal "g%2", "%2", "8/9")
     let cleanCatatan = String(parsed.catatan || '').trim();

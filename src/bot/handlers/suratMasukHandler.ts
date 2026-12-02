@@ -1,5 +1,5 @@
 import { sessionService, BotState, UserSession, isGufronation } from '../../services/sessionService';
-import { suratService } from '../../services/suratService';
+import { suratService, SuratRegistrationResult } from '../../services/suratService';
 import { pdfService } from '../../services/pdfService';
 import { imageService } from '../../services/imageService';
 import { aiService, formatPerihalByTemplate, generateSubjectSummary, formatAsalSurat } from '../../services/aiService';
@@ -7,7 +7,7 @@ import { NluResult } from '../../services/nluService';
 import { menuHandler } from './menuHandler';
 import { BotResponse } from '../types';
 import { cleanHtml, getLetterFileUrl, generateLetterFileName, splitPicNameAndPhone, formatCombinedPic, sanitizePlaceEvent, buildNarasiPenayanganTap, normalizeUnicodeText, cleanPhoneNumber } from '../../utils/textHelper';
-import { formatTanggalIndo, formatWaktuInputIndo, parseIndonesianDateEventRange, parseIndonesianTimeToDates, cleanDateStringFromTime } from '../../utils/dateHelper';
+import { formatTanggalIndo, formatWaktuInputIndo, parseIndonesianDateEventRange, parseLetterEventDates, parseIndonesianTimeToDates, cleanDateStringFromTime } from '../../utils/dateHelper';
 
 export const KATEGORI_LABEL_MAP: Record<string, string> = {
   UND: 'UND',
@@ -20,6 +20,62 @@ export const KATEGORI_LABEL_MAP: Record<string, string> = {
 };
 
 export class SuratMasukHandler {
+  /**
+   * Menyusun baris status jadwal dan catatan footer setelah registrasi surat berhasil disimpan
+   */
+  private buildJadwalRegistrationNotice(params: {
+    result: SuratRegistrationResult;
+    jenisCode?: string;
+    dateEvent?: string;
+    timeEvent?: string;
+    placeEvent?: string;
+    isConcise?: boolean;
+  }): { jadwalLine: string; noteFooter: string } {
+    const { result, jenisCode, dateEvent, timeEvent, placeEvent, isConcise } = params;
+    const upperAgenda = (result.nomorAgenda || '').toUpperCase();
+    const isTap = Boolean(result.isTapCategory || jenisCode === 'TAP' || upperAgenda.includes('/TAP/'));
+    const isLp = Boolean(result.isLpCategory || jenisCode === 'LP' || upperAgenda.includes('/LP/'));
+    const isAu = Boolean(jenisCode === 'AU' || upperAgenda.includes('/AU/'));
+    const isAuWithoutDate = Boolean(
+      result.isAuWithoutDate || (isAu && !result.eventId && !parseLetterEventDates(dateEvent).hasValidStartDate)
+    );
+
+    if (isLp) {
+      return {
+        jadwalLine: `• 📅 *Jadwal Acara*  : ⚪ Tidak Masuk Kalender Kegiatan (Kategori LP / Laporan)\n`,
+        noteFooter: isConcise
+          ? `\nBerkas PDF telah disimpan di sistem. Khusus surat kategori LP (Laporan), berkas hanya diarsipkan ke sistem dan tidak dimasukkan ke kalender kegiatan protokol. Silakan beri tahu saya jika ada hal lain yang bisa dibantu.`
+          : `\n_Catatan: Khusus surat kategori LP (Laporan), berkas hanya diarsipkan ke dalam sistem dan tidak dimasukkan ke kalender jadwal kegiatan._\n\n`,
+      };
+    }
+
+    if (isTap) {
+      const narasiTayang = result.narasiPenayangan || buildNarasiPenayanganTap({ dateEvent, timeEvent, placeEvent });
+      return {
+        jadwalLine: `• 🎬 *Rencana Tayang*: ${narasiTayang}\n• 📅 *Jadwal Acara*  : ⚪ Tidak Masuk Kalender Kegiatan (Kategori TAP / Video Ucapan)\n`,
+        noteFooter: isConcise
+          ? `\nBerkas PDF telah disimpan di sistem. Khusus surat kategori TAP (Video Ucapan / Taping), jadwal tidak langsung dimasukkan ke kalender kegiatan dan ${narasiTayang}. Silakan beri tahu saya jika ada hal lain yang bisa dibantu.`
+          : `\n_Catatan: Khusus surat kategori TAP (Video Ucapan / Taping), jadwal tidak langsung dimasukkan ke kalender kegiatan dan ${narasiTayang}._\n\n`,
+      };
+    }
+
+    if (isAuWithoutDate) {
+      return {
+        jadwalLine: `• 📅 *Jadwal Acara*  : ⚪ Belum Masuk Kalender Kegiatan (Kategori AU Tanpa Tanggal Acara)\n`,
+        noteFooter: isConcise
+          ? `\nBerkas PDF telah disimpan di sistem. Karena surat kategori AU (Audiensi) ini tidak mencantumkan tanggal acara, berkas hanya diarsipkan ke daftar surat dan belum dimasukkan ke jadwal kegiatan. Silakan beri tahu saya jika ada hal lain yang bisa dibantu.`
+          : `\n_Catatan: Khusus surat kategori AU (Audiensi) yang belum mencantumkan tanggal acara, berkas hanya disimpan ke arsip surat dan belum dimasukkan ke jadwal kegiatan agar tidak mengganggu jadwal saat ini._\n\n`,
+      };
+    }
+
+    return {
+      jadwalLine: `• 📅 *Jadwal Acara*  : 🟢 Otomatis Terjadwal (Diagendakan)\n`,
+      noteFooter: isConcise
+        ? `\nBerkas PDF telah disimpan dan otomatis diagendakan pada jadwal kegiatan protokol. Silakan beri tahu saya jika ada hal lain yang bisa dibantu.`
+        : `\n_Catatan: Surat telah tersimpan di database dan otomatis langsung masuk ke agenda jadwal kegiatan protokol._\n\n`,
+    };
+  }
+
   /**
    * Menghasilkan teks respon pembatalan registrasi karena nomor surat sudah ada di database
    */
@@ -431,6 +487,8 @@ export class SuratMasukHandler {
 
     const isTap = jenisCode === 'TAP' || (agendaDisplay || '').toUpperCase().includes('/TAP/');
     const isLp = jenisCode === 'LP' || (agendaDisplay || '').toUpperCase().includes('/LP/');
+    const isAu = jenisCode === 'AU' || (agendaDisplay || '').toUpperCase().includes('/AU/');
+    const isAuWithoutDate = isAu && !parseLetterEventDates(data?.dateEvent).hasValidStartDate;
     const narasiTayang = isTap
       ? buildNarasiPenayanganTap({
           dateEvent: data?.dateEvent,
@@ -460,6 +518,7 @@ export class SuratMasukHandler {
       (!isLp ? `• 📍 *Tempat Acara*    : ${data?.placeEvent && data.placeEvent !== '-' ? data.placeEvent : '-'}\n` : '') +
       (isTap ? `• 🎬 *Rencana Tayang*: ${narasiTayang}\n` : '') +
       (isLp ? `• 📅 *Jadwal Acara*  : ⚪ Tidak Masuk Kalender Kegiatan (Kategori LP / Laporan)\n` : '') +
+      (isAuWithoutDate ? `• 📅 *Jadwal Acara*  : ⚪ Belum Masuk Kalender Kegiatan (Kategori AU Tanpa Tanggal Acara)\n` : '') +
       `• 👤 *Nama PIC*      : ${picName}\n` +
       `• 📞 *Nomor PIC*     : ${picPhone}\n` +
       `• 👤 *Petugas Input* : ${session.userName || 'Petugas Protokol'}\n\n` +
@@ -555,24 +614,14 @@ export class SuratMasukHandler {
             `_Jadwal tetap berhasil didaftarkan ke sistem dengan jam yang sama persis sesuai surat masuk._\n`;
         }
 
-        const isTap = result.isTapCategory || jenisCode === 'TAP' || (result.nomorAgenda || '').toUpperCase().includes('/TAP/');
-        const isLp = result.isLpCategory || jenisCode === 'LP' || (result.nomorAgenda || '').toUpperCase().includes('/LP/');
-        const narasiTayang = result.narasiPenayangan || buildNarasiPenayanganTap({
+        const { jadwalLine, noteFooter } = this.buildJadwalRegistrationNotice({
+          result,
+          jenisCode,
           dateEvent: savedData?.dateEvent,
           timeEvent: savedData?.timeEvent,
           placeEvent: savedData?.placeEvent,
+          isConcise: false,
         });
-
-        let jadwalLine = `• 📅 *Jadwal Acara*  : 🟢 Otomatis Terjadwal (Diagendakan)\n`;
-        let noteFooter = `\n_Catatan: Surat telah tersimpan di database dan otomatis langsung masuk ke agenda jadwal kegiatan protokol._\n\n`;
-
-        if (isLp) {
-          jadwalLine = `• 📅 *Jadwal Acara*  : ⚪ Tidak Masuk Kalender Kegiatan (Kategori LP / Laporan)\n`;
-          noteFooter = `\n_Catatan: Khusus surat kategori LP (Laporan), berkas hanya diarsipkan ke dalam sistem dan tidak dimasukkan ke kalender jadwal kegiatan._\n\n`;
-        } else if (isTap) {
-          jadwalLine = `• 🎬 *Rencana Tayang*: ${narasiTayang}\n• 📅 *Jadwal Acara*  : ⚪ Tidak Masuk Kalender Kegiatan (Kategori TAP / Video Ucapan)\n`;
-          noteFooter = `\n_Catatan: Khusus surat kategori TAP (Video Ucapan / Taping), jadwal tidak langsung dimasukkan ke kalender kegiatan dan ${narasiTayang}._\n\n`;
-        }
 
         return {
           text:
@@ -2106,24 +2155,14 @@ export class SuratMasukHandler {
             `_Jadwal tetap berhasil didaftarkan ke sistem dengan jam yang sama persis sesuai surat masuk._\n`;
         }
 
-        const isTap = result.isTapCategory || (result.nomorAgenda || '').toUpperCase().includes('/TAP/');
-        const isLp = result.isLpCategory || (result.nomorAgenda || '').toUpperCase().includes('/LP/');
-        const narasiTayang = result.narasiPenayangan || buildNarasiPenayanganTap({
+        const { jadwalLine, noteFooter } = this.buildJadwalRegistrationNotice({
+          result,
+          jenisCode: session.draftSurat?.jenisSurat?.toUpperCase(),
           dateEvent: session.draftSurat?.extractedData?.dateEvent,
           timeEvent: session.draftSurat?.extractedData?.timeEvent,
           placeEvent: session.draftSurat?.extractedData?.placeEvent,
+          isConcise: true,
         });
-
-        let jadwalLine = `• 📅 *Jadwal Acara*    : 🟢 Otomatis Terjadwal (Diagendakan)\n`;
-        let noteFooter = `\nBerkas PDF telah disimpan dan otomatis diagendakan pada jadwal kegiatan protokol. Silakan beri tahu saya jika ada hal lain yang bisa dibantu.`;
-
-        if (isLp) {
-          jadwalLine = `• 📅 *Jadwal Acara*    : ⚪ Tidak Masuk Kalender Kegiatan (Kategori LP / Laporan)\n`;
-          noteFooter = `\nBerkas PDF telah disimpan di sistem. Khusus surat kategori LP (Laporan), berkas hanya diarsipkan ke sistem dan tidak dimasukkan ke kalender kegiatan protokol. Silakan beri tahu saya jika ada hal lain yang bisa dibantu.`;
-        } else if (isTap) {
-          jadwalLine = `• 🎬 *Rencana Tayang*: ${narasiTayang}\n• 📅 *Jadwal Acara*    : ⚪ Tidak Masuk Kalender Kegiatan (Kategori TAP / Video Ucapan)\n`;
-          noteFooter = `\nBerkas PDF telah disimpan di sistem. Khusus surat kategori TAP (Video Ucapan / Taping), jadwal tidak langsung dimasukkan ke kalender kegiatan dan ${narasiTayang}. Silakan beri tahu saya jika ada hal lain yang bisa dibantu.`;
-        }
 
         return {
           text:

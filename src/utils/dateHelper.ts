@@ -521,6 +521,38 @@ export function parseIndonesianDateEventRange(input?: string | null): {
 }
 
 /**
+ * Mem-parsing tanggal acara surat (mendukung rentang bahasa Indonesia maupun ISO/Date standar)
+ * dan mengembalikan flag apakah tanggal mulai acara valid ditemukan.
+ */
+export function parseLetterEventDates(dateEvent?: string | null): {
+  startDate: Date | null;
+  endDate: Date | null;
+  hasValidStartDate: boolean;
+} {
+  const dateEventRange = parseIndonesianDateEventRange(dateEvent);
+  let startDate: Date | null = isValidDate(dateEventRange.startDate) ? dateEventRange.startDate : null;
+  const endDate: Date | null = isValidDate(dateEventRange.endDate) ? dateEventRange.endDate : null;
+
+  if (
+    !startDate &&
+    dateEvent &&
+    dateEvent.trim() !== '-' &&
+    !/^(?:tidak\s+ada|belum\s+ada|kosong|null|undefined)$/i.test(dateEvent.trim())
+  ) {
+    const parsed = new Date(dateEvent);
+    if (isValidDate(parsed)) {
+      startDate = parsed;
+    }
+  }
+
+  return {
+    startDate,
+    endDate,
+    hasValidStartDate: isValidDate(startDate),
+  };
+}
+
+/**
  * Mem-parsing string jam/waktu pelaksanaan acara dalam bahasa Indonesia
  * menjadi objek Date UTC untuk kolom time_event dan time_event_finish (@db.Time(6)) pada tabel letters.
  * Contoh input:

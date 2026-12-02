@@ -13,7 +13,7 @@ import {
   cleanHtml,
   isTidakAdaDisposisiCheck,
 } from '../../utils/textHelper';
-import { formatWaktuInputIndo, formatTanggalIndo } from '../../utils/dateHelper';
+import { formatWaktuInputIndo, formatTanggalIndo, getTodayWibFormatted } from '../../utils/dateHelper';
 
 export class DisposisiHandler {
   private getDefaultPemberi(scope?: ProtocolScope): string {
@@ -151,7 +151,8 @@ export class DisposisiHandler {
       } catch {}
     }
 
-    // Pertahankan tanggal disposisi apa adanya dari lembar disposisi fisik (jangan menimpa dengan tanggal surat masuk / hari upload)
+    // Pastikan tanggal disposisi selalu menggunakan tanggal hari ini (WIB) saat disposisi diupload/diinput
+    extracted.tanggalDisposisi = getTodayWibFormatted();
 
     // 4. Simpan ke draft sesi
     const draftData: DisposisiDraftData = {

@@ -7,7 +7,6 @@ import { syncTableSequence, isDuplicateKeyError } from '../database/sequenceSync
 import { suratService, NormalizedSurat } from './suratService';
 import { DisposisiDraftData } from './sessionService';
 import { pdfService } from './pdfService';
-import { aiService } from './aiService';
 import {
   generateDispositionFileName,
   getDispositionFileUrl,
@@ -15,7 +14,7 @@ import {
   resolvePejabatDitunjuk,
   isTidakAdaDisposisiCheck,
 } from '../utils/textHelper';
-import { parseIndonesianDateToDate, formatTanggalIndo } from '../utils/dateHelper';
+import { parseIndonesianDateToDate, formatTanggalIndo, getTodayWibFormatted } from '../utils/dateHelper';
 import {
   matchPositionsList,
   matchActionsList,
@@ -182,28 +181,19 @@ export class DisposisiService {
         draft.finalFileName || generateDispositionFileName(draft.tempFileName || draft.tempFilePath);
       const targetPdfName = baseFinalName.replace(/\.[^.]+$/, '') + '.pdf';
 
-      // 2b. Jika tanggal disposisi di draft masih kosong, cek teks digital HALAMAN 1 berkas asli SEBELUM merge
-      // (Jangan pernah membaca file hasil merge karena berisi surat masuk halaman 2 dst, dan jangan gunakan tanggal hari ini/input)
-      const originalSourcePath = draft.tempFilePath;
-      const agendaYearMatch = (draft.matchedLetter?.agendaNumber || draft.extractedData.nomorAgenda || '').match(/\b(20\d{2})\b/);
-      const referenceYear = agendaYearMatch ? parseInt(agendaYearMatch[1], 10) : undefined;
-
-      let parsedDate: Date | null = parseIndonesianDateToDate(draft.extractedData.tanggalDisposisi, referenceYear);
-      if (!parsedDate && originalSourcePath && fs.existsSync(originalSourcePath) && originalSourcePath.toLowerCase().endsWith('.pdf')) {
-        try {
-          const firstPageText = await pdfService.extractFirstPageText(originalSourcePath);
-          if (firstPageText) {
-            const rawDateFromDoc = aiService.extractTanggalDisposisiFromText(firstPageText, referenceYear);
-            if (rawDateFromDoc) {
-              parsedDate = parseIndonesianDateToDate(rawDateFromDoc, referenceYear);
-              if (parsedDate) {
-                draft.extractedData.tanggalDisposisi = rawDateFromDoc;
-              }
-            }
-          }
-        } catch (extractErr) {
-          console.warn(`[DisposisiService ${scope}] Gagal ekstraksi teks halaman 1 berkas disposisi untuk tanggal:`, extractErr);
-        }
+      // 2b. Tanggal disposisi menggunakan tanggal hari ini (WIB) saat disposisi diupload/diinput
+      // (kecuali diubah manual oleh user melalui menu Koreksi). Jika kosong/tidak valid, fallback ke hari ini WIB.
+      const todayWibStr = getTodayWibFormatted();
+      const effectiveTanggalStr =
+        draft.extractedData.tanggalDisposisi && draft.extractedData.tanggalDisposisi !== '-'
+          ? draft.extractedData.tanggalDisposisi
+          : todayWibStr;
+      const parsedDate: Date =
+        parseIndonesianDateToDate(effectiveTanggalStr) ||
+        parseIndonesianDateToDate(todayWibStr) ||
+        new Date();
+      if (!draft.extractedData.tanggalDisposisi || draft.extractedData.tanggalDisposisi === '-') {
+        draft.extractedData.tanggalDisposisi = todayWibStr;
       }
 
       // 3. Gabungkan lembar disposisi (halaman 1) dengan berkas surat masuk (halaman 2 dst)
@@ -217,10 +207,6 @@ export class DisposisiService {
       const finalFileName = mergeResult.finalFileName;
       draft.tempFilePath = mergeResult.targetPath;
       draft.finalFileName = finalFileName;
-
-      // CATATAN PENTING: Jika tanggal tidak tercantum di lembar disposisi fisik,
-      // JANGAN pernah fallback ke new Date() (tanggal saat upload/input) maupun ke date_letter surat masuk.
-      // Biarkan null agar database & UI tidak menampilkan tanggal input yang keliru.
 
       const isTidakAdaDisposisi = isTidakAdaDisposisiCheck(draft.extractedData);
       const isDipamitkan = /\b(di\s*pamitkan|dipamitkan|pamit|pamitkan)\b/i.test(draft.extractedData.catatan || '');
