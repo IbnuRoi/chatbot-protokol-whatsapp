@@ -1216,28 +1216,104 @@ export class AiService {
     }
   }
 
+  private static readonly RETIRED_OPENROUTER_MODELS = new Set([
+    'google/gemini-2.5-flash',
+    'google/gemini-2.0-flash-001',
+    'google/gemini-2.0-flash',
+    'google/gemini-2.0-flash-exp:free',
+    'google/gemini-1.5-flash',
+    'google/gemini-1.5-pro',
+  ]);
+
+  private normalizeOpenRouterModelId(rawModel: string): string {
+    const clean = (rawModel || '').trim();
+    if (!clean) return '';
+    if (clean.includes('/')) return clean;
+    if (clean.startsWith('gemini-')) return `google/${clean}`;
+    if (clean.startsWith('claude-')) return `anthropic/${clean}`;
+    if (clean.startsWith('gpt-') || clean.startsWith('o1') || clean.startsWith('o3') || clean.startsWith('o4')) {
+      return `openai/${clean}`;
+    }
+    return clean;
+  }
+
   /**
-   * Menentukan model ekstraksi dokumen sesuai provider aktif (OpenRouter vs Gemini native)
+   * Menentukan model ekstraksi dokumen sesuai provider aktif (OpenRouter vs Gemini native).
+   * Secara otomatis menormalisasi prefix provider (google/, anthropic/, openai/) dan mengalihkan
+   * model OpenRouter yang sudah retired/404 (mis. gemini-2.5-flash) ke model aktif (memprioritaskan
+   * CHAT_MODEL non-free di .env server jika ada, mis. anthropic/claude-sonnet-4.5).
    */
   private resolvePdfExtractionModel(isUsingOpenRouter: boolean): string {
     const configured = (ENV.PDF_EXTRACTION_MODEL || '').trim();
     if (isUsingOpenRouter) {
-      if (!configured) return 'google/gemini-2.5-flash';
-      if (configured.includes('/')) return configured;
-      if (configured.startsWith('gemini-')) return `google/${configured}`;
-      return configured;
+      const normalizedPdf = this.normalizeOpenRouterModelId(configured);
+      if (normalizedPdf && !AiService.RETIRED_OPENROUTER_MODELS.has(normalizedPdf.toLowerCase())) {
+        return normalizedPdf;
+      }
+      const normalizedChat = this.normalizeOpenRouterModelId(ENV.CHAT_MODEL || '');
+      if (
+        normalizedChat &&
+        !this.isOpenRouterFreeModel(normalizedChat) &&
+        !AiService.RETIRED_OPENROUTER_MODELS.has(normalizedChat.toLowerCase())
+      ) {
+        return normalizedChat;
+      }
+      return 'google/gemini-3-flash-preview';
     }
     return (configured.includes('/') ? configured.split('/').pop() : configured) || 'gemini-2.5-flash';
   }
 
+  private isOpenRouterFreeModel(model: string): boolean {
+    const lower = (model || '').toLowerCase();
+    return lower === 'openrouter/free' || lower.endsWith(':free');
+  }
+
+  private isQuotaOrCreditError(err: any): boolean {
+    const status = err?.status ?? err?.code;
+    const msg = String(err?.message || '').toLowerCase();
+    return (
+      status === 402 ||
+      (status === 403 && (msg.includes('limit exceeded') || msg.includes('credit') || msg.includes('spend'))) ||
+      msg.includes('key limit exceeded') ||
+      msg.includes('insufficient credits')
+    );
+  }
+
   /**
-   * Daftar kandidat model OpenRouter berurutan (model utama lalu model cadangan)
+   * Daftar kandidat model OpenRouter berurutan (model utama, CHAT_MODEL non-free jika ada,
+   * cadangan berbayar, lalu cadangan gratis :free)
    */
   private getOpenRouterCandidateModels(primaryModel: string, isVision: boolean): string[] {
+    const normalizedChat = this.normalizeOpenRouterModelId(ENV.CHAT_MODEL || '');
+    const extraServerModel =
+      normalizedChat && !this.isOpenRouterFreeModel(normalizedChat) ? [normalizedChat] : [];
     const fallbacks = isVision
-      ? ['google/gemini-2.5-flash', 'google/gemini-2.0-flash-001', 'openai/gpt-4o-mini']
-      : ['google/gemini-2.5-flash', 'openai/gpt-4o-mini'];
-    return [primaryModel, ...fallbacks].filter((m, i, arr) => Boolean(m) && arr.indexOf(m) === i);
+      ? [
+          ...extraServerModel,
+          'google/gemini-3-flash-preview',
+          'google/gemini-3.8-flash',
+          'google/gemini-2.5-flash-lite',
+          'openai/gpt-4.1-mini',
+          'openai/gpt-4o-mini',
+          'openrouter/free',
+          'nvidia/nemotron-3.5-super-vl:free',
+          'google/gemma-4-31b-it:free',
+          'particle-ai/particle-1:free',
+        ]
+      : [
+          ...extraServerModel,
+          'google/gemini-3-flash-preview',
+          'google/gemini-2.5-flash-lite',
+          'openai/gpt-4.1-mini',
+          'openai/gpt-4o-mini',
+          'openrouter/free',
+        ];
+    return [this.normalizeOpenRouterModelId(primaryModel), ...fallbacks].filter(
+      (m, i, arr) =>
+        Boolean(m) &&
+        !AiService.RETIRED_OPENROUTER_MODELS.has(m.toLowerCase()) &&
+        arr.indexOf(m) === i
+    );
   }
 
   private shouldPreferGeminiNative(): boolean {
@@ -1492,7 +1568,11 @@ ${pdfText.slice(0, 6000)}
         });
       }
 
+      let skipPaidModels = false;
       for (const candidate of candidates) {
+        if (skipPaidModels && !this.isOpenRouterFreeModel(candidate)) {
+          continue;
+        }
         try {
           const res = await this.openAiClient.chat.completions.create({
             model: candidate,
@@ -1513,6 +1593,9 @@ ${pdfText.slice(0, 6000)}
             `[AiService] Ekstraksi Vision AI gambar (${candidate}, ${imagePayloads.length} hal) gagal:`,
             lastError
           );
+          if (this.isQuotaOrCreditError(err)) {
+            skipPaidModels = true;
+          }
         }
       }
       return null;
@@ -2243,18 +2326,7 @@ KEMBALIKAN OUTPUT HANYA DALAM FORMAT JSON VALID TANPA MARKDOWN (\`\`\`json) DAN 
     originalFileName?: string,
     scope: ProtocolScope = 'MENAKER'
   ): Promise<ExtractedDisposisiData> {
-    const isUsingOpenRouter = Boolean(this.openAiClient);
-    let model = 'openrouter/free';
-    if (isUsingOpenRouter) {
-      if (ENV.CHAT_MODEL && !ENV.CHAT_MODEL.includes('free') && ENV.CHAT_MODEL.includes('/')) {
-        model = ENV.CHAT_MODEL;
-      } else {
-        model = 'google/gemini-2.5-flash';
-      }
-    } else {
-      model = ENV.PDF_EXTRACTION_MODEL || 'gemini-2.5-flash';
-    }
-
+    const preferGemini = this.shouldPreferGeminiNative();
     const defaultPemberi = scope === 'WAMEN' ? 'Wakil Menteri Ketenagakerjaan RI' : 'Menteri Ketenagakerjaan RI';
     const sampleAgenda = scope === 'WAMEN' ? '308/WM/PH/IX/2026' : '308/M/PH/IX/2026';
 
@@ -2287,44 +2359,85 @@ PANDUAN EKSTRAKSI FORMULIR LEMBAR DISPOSISI KEMNAKER:
 KEMBALIKAN OUTPUT HANYA DALAM FORMAT JSON VALID TANPA MARKDOWN (\`\`\`json) DAN TANPA PENJELASAN LAIN:
 `;
 
-    let rawText = '';
-    try {
-      if (this.openAiClient) {
-        const res = await this.openAiClient.chat.completions.create({
-          model,
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.1,
-          max_tokens: 1500,
-        });
-        rawText = res.choices?.[0]?.message?.content || '';
-        if (!rawText && (res.choices?.[0]?.message as any)?.reasoning) {
-          rawText = (res.choices?.[0]?.message as any).reasoning;
+    const tryOpenRouterText = async (): Promise<ExtractedDisposisiData | null> => {
+      if (!this.openAiClient) return null;
+      const candidates = this.getOpenRouterCandidateModels(this.resolvePdfExtractionModel(true), false);
+      let skipPaidModels = false;
+      for (const candidate of candidates) {
+        if (skipPaidModels && !this.isOpenRouterFreeModel(candidate)) {
+          continue;
         }
-      } else if (this.genAiClient) {
+        try {
+          const res = await this.openAiClient.chat.completions.create({
+            model: candidate,
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.1,
+            max_tokens: 1500,
+          });
+          let rawText = res.choices?.[0]?.message?.content || '';
+          if (!rawText && (res.choices?.[0]?.message as any)?.reasoning) {
+            rawText = (res.choices?.[0]?.message as any).reasoning;
+          }
+          if (rawText.trim()) {
+            const parsed = this.parseDisposisiResponse(rawText, originalFileName, text, scope);
+            if (parsed.nomorAgenda || (parsed.perihal && parsed.perihal !== '-')) {
+              return parsed;
+            }
+          }
+        } catch (err: any) {
+          console.warn(`[AiService ${scope}] Ekstraksi disposisi teks (${candidate}) gagal:`, err?.message || err);
+          if (this.isQuotaOrCreditError(err)) {
+            skipPaidModels = true;
+          }
+        }
+      }
+      return null;
+    };
+
+    const tryGeminiText = async (): Promise<ExtractedDisposisiData | null> => {
+      if (!this.genAiClient) return null;
+      const gModel = this.resolvePdfExtractionModel(false);
+      try {
         const res = await this.genAiClient.models.generateContent({
-          model,
+          model: gModel,
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
         });
-        rawText = res.text || '';
+        const rawText = res.text || '';
+        if (rawText.trim()) {
+          const parsed = this.parseDisposisiResponse(rawText, originalFileName, text, scope);
+          if (parsed.nomorAgenda || (parsed.perihal && parsed.perihal !== '-')) {
+            return parsed;
+          }
+        }
+      } catch (err: any) {
+        console.warn(`[AiService ${scope}] Ekstraksi disposisi teks Gemini (${gModel}) gagal:`, err?.message || err);
       }
-    } catch (e) {
-      console.warn(`[AiService ${scope}] Ekstraksi disposisi dari teks gagal:`, e);
-    }
+      return null;
+    };
 
-    return this.parseDisposisiResponse(rawText, originalFileName, text, scope);
+    const result = preferGemini
+      ? (await tryGeminiText()) || (await tryOpenRouterText())
+      : (await tryOpenRouterText()) || (await tryGeminiText());
+
+    return result || this.parseDisposisiResponse('', originalFileName, text, scope);
   }
 
   /**
-   * Ekstraksi Lembar Disposisi langsung dari gambar/foto (Multimodal Vision AI)
+   * Menjalankan Vision AI untuk lembar disposisi dengan fallback berjenjang antar model & provider
    */
-  private async callVisionModel(
+  private async tryExtractDisposisiVisionWithFallback(
     prompt: string,
     imagePayloads: Array<{ mimeType: string; base64: string }>,
-    model: string,
+    scope: ProtocolScope,
+    originalFileName?: string,
+    fallbackDocText?: string,
     maxTokens: number = 1500
-  ): Promise<string> {
-    let rawText = '';
-    if (this.openAiClient) {
+  ): Promise<ExtractedDisposisiData | null> {
+    const preferGemini = this.shouldPreferGeminiNative();
+
+    const tryOpenRouterVision = async (): Promise<ExtractedDisposisiData | null> => {
+      if (!this.openAiClient) return null;
+      const candidates = this.getOpenRouterCandidateModels(this.resolvePdfExtractionModel(true), true);
       const content: any[] = [{ type: 'text', text: prompt }];
       for (const item of imagePayloads) {
         content.push({
@@ -2335,40 +2448,98 @@ KEMBALIKAN OUTPUT HANYA DALAM FORMAT JSON VALID TANPA MARKDOWN (\`\`\`json) DAN 
         });
       }
 
-      const res = await this.openAiClient.chat.completions.create({
-        model,
-        messages: [{ role: 'user', content }],
-        temperature: 0.05,
-        max_tokens: maxTokens,
-      });
-      rawText = res.choices?.[0]?.message?.content || '';
-      if (!rawText && (res.choices?.[0]?.message as any)?.reasoning) {
-        rawText = (res.choices?.[0]?.message as any).reasoning;
+      let skipPaidModels = false;
+      for (const candidate of candidates) {
+        if (skipPaidModels && !this.isOpenRouterFreeModel(candidate)) {
+          continue;
+        }
+        try {
+          const res = await this.openAiClient.chat.completions.create({
+            model: candidate,
+            messages: [{ role: 'user', content }],
+            temperature: 0.05,
+            max_tokens: maxTokens,
+          });
+          let rawText = res.choices?.[0]?.message?.content || '';
+          if (!rawText && (res.choices?.[0]?.message as any)?.reasoning) {
+            rawText = (res.choices?.[0]?.message as any).reasoning;
+          }
+          if (!rawText.trim()) {
+            console.warn(`[AiService ${scope}] Ekstraksi Vision AI disposisi (${candidate}) mengembalikan respons kosong.`);
+            continue;
+          }
+          const parsed = this.parseDisposisiResponse(rawText, originalFileName, fallbackDocText, scope);
+          if (parsed.nomorAgenda || (parsed.perihal && parsed.perihal !== '-') || (parsed.nomorSurat && parsed.nomorSurat !== '-')) {
+            console.log(`[AiService ${scope}] Ekstraksi Vision AI disposisi berhasil menggunakan model: ${candidate}`);
+            return parsed;
+          }
+          console.warn(`[AiService ${scope}] Output Vision AI disposisi (${candidate}) tidak memuat nomor agenda/perihal, mencoba model cadangan...`);
+        } catch (err: any) {
+          console.warn(
+            `[AiService ${scope}] Ekstraksi Vision AI disposisi (${candidate}, ${imagePayloads.length} gambar) gagal:`,
+            err?.message || err
+          );
+          if (this.isQuotaOrCreditError(err)) {
+            skipPaidModels = true;
+          }
+        }
       }
-    } else if (this.genAiClient) {
-      const parts: any[] = [{ text: prompt }];
-      for (const item of imagePayloads) {
-        parts.push({
-          inlineData: {
-            mimeType: item.mimeType,
-            data: item.base64,
-          },
-        });
-      }
+      return null;
+    };
 
-      const res = await this.genAiClient.models.generateContent({
-        model,
-        contents: [{ role: 'user', parts }],
-      });
-      rawText = res.text || '';
-    }
-    return rawText;
+    const tryGeminiVision = async (): Promise<ExtractedDisposisiData | null> => {
+      if (!this.genAiClient) return null;
+      const gModel = this.resolvePdfExtractionModel(false);
+      try {
+        const parts: any[] = [{ text: prompt }];
+        for (const item of imagePayloads) {
+          parts.push({
+            inlineData: {
+              mimeType: item.mimeType,
+              data: item.base64,
+            },
+          });
+        }
+        const res = await this.genAiClient.models.generateContent({
+          model: gModel,
+          contents: [{ role: 'user', parts }],
+        });
+        const rawText = res.text || '';
+        if (rawText.trim()) {
+          const parsed = this.parseDisposisiResponse(rawText, originalFileName, fallbackDocText, scope);
+          if (parsed.nomorAgenda || (parsed.perihal && parsed.perihal !== '-') || (parsed.nomorSurat && parsed.nomorSurat !== '-')) {
+            console.log(`[AiService ${scope}] Ekstraksi Vision AI disposisi berhasil menggunakan Gemini native (${gModel})`);
+            return parsed;
+          }
+        }
+      } catch (err: any) {
+        console.warn(`[AiService ${scope}] Ekstraksi Vision AI disposisi Gemini (${gModel}) gagal:`, err?.message || err);
+      }
+      return null;
+    };
+
+    return preferGemini
+      ? (await tryGeminiVision()) || (await tryOpenRouterVision())
+      : (await tryOpenRouterVision()) || (await tryGeminiVision());
   }
 
-  private buildImagePayload(imgPath: string): { mimeType: string; base64: string } {
+  private async buildImagePayload(imgPath: string): Promise<{ mimeType: string; base64: string }> {
     const buffer = fs.readFileSync(imgPath);
     const ext = path.extname(imgPath).toLowerCase();
     const mimeType = imageService.detectImageMimeType(buffer, ext) || 'image/png';
+
+    // Anthropic Claude (termasuk via OpenRouter) memiliki batas ketat 5 MB per gambar (base64 ~3,75 MB raw).
+    // Jika file gambar melebihi 3,2 MB raw, konversi ke JPEG berkualitas tinggi agar tetap tajam dan tidak ditolak.
+    if (buffer.length > 3_200_000) {
+      const compressed = await imageService.compressImageBufferToJpeg(imgPath, 2000, 88);
+      if (compressed && compressed.length < buffer.length) {
+        return {
+          mimeType: 'image/jpeg',
+          base64: compressed.toString('base64'),
+        };
+      }
+    }
+
     return {
       mimeType,
       base64: buffer.toString('base64'),
@@ -2382,28 +2553,15 @@ KEMBALIKAN OUTPUT HANYA DALAM FORMAT JSON VALID TANPA MARKDOWN (\`\`\`json) DAN 
     scope: ProtocolScope = 'MENAKER'
   ): Promise<ExtractedDisposisiData> {
     const validPaths = imagePaths.filter((p) => fs.existsSync(p));
-
-    const isUsingOpenRouter = Boolean(this.openAiClient);
-    let model = 'openrouter/free';
-    if (isUsingOpenRouter) {
-      if (ENV.CHAT_MODEL && !ENV.CHAT_MODEL.includes('free') && ENV.CHAT_MODEL.includes('/')) {
-        model = ENV.CHAT_MODEL;
-      } else {
-        model = 'google/gemini-2.5-flash';
-      }
-    } else {
-      model = ENV.PDF_EXTRACTION_MODEL || 'gemini-2.5-flash';
-    }
-
     const tempCropsToCleanup: string[] = [];
 
     if ((this.genAiClient || this.openAiClient) && validPaths.length > 0) {
       try {
-        // Pre-processing ink-purification (hapus sisa pensil pudar) + split 4 crop zoom PNG lossless
+        // Pre-processing ink-purification (hapus sisa pensil pudar) + split 5 crop zoom PNG lossless
         const cropResult = await imageService.prepareDispositionVisionCrops(validPaths[0]);
         tempCropsToCleanup.push(...cropResult.tempFilesToCleanup);
         const visionPaths = cropResult.cropPaths.length > 0 ? cropResult.cropPaths : validPaths;
-        const imagePayloads = visionPaths.map((p) => this.buildImagePayload(p));
+        const imagePayloads = await Promise.all(visionPaths.map((p) => this.buildImagePayload(p)));
         const isCropped5 = cropResult.cropPaths.length === 5;
         const isCropped4 = cropResult.cropPaths.length === 4;
 
@@ -2411,6 +2569,9 @@ KEMBALIKAN OUTPUT HANYA DALAM FORMAT JSON VALID TANPA MARKDOWN (\`\`\`json) DAN 
         const sampleAgenda = scope === 'WAMEN' ? '308/WM/PH/IX/2026' : '308/M/PH/IX/2026';
         const scopeTitle = scope === 'WAMEN' ? 'Wakil Menteri Ketenagakerjaan' : 'Menteri Ketenagakerjaan';
         const targetLeaderWord = scope === 'WAMEN' ? 'Wakil Menteri' : 'Menteri';
+
+        const singleImageGuide = `DOKUMEN TERLAMPIR:
+- 1 gambar halaman penuh formulir LEMBAR DISPOSISI resmi Kemnaker (${scopeTitle}).`;
 
         const imageGuide = isCropped5
           ? `DOKUMEN TERLAMPIR (5 potongan zoom resolusi tinggi dari HALAMAN 1 Lembar Disposisi ${scopeTitle}, sudah dibersihkan dari bayangan/noda abu-abu tipis):
@@ -2425,12 +2586,11 @@ KEMBALIKAN OUTPUT HANYA DALAM FORMAT JSON VALID TANPA MARKDOWN (\`\`\`json) DAN 
 - Gambar 2: DITERUSKAN KEPADA Kolom Kiri.
 - Gambar 3: DITERUSKAN KEPADA Kolom Kanan.
 - Gambar 4: LAJUR DISPOSISI, Catatan & Tanda Tangan.`
-            : `DOKUMEN TERLAMPIR:
-- Gambar halaman formulir LEMBAR DISPOSISI resmi Kemnaker (${scopeTitle}) yang telah dibersihkan dari noda tipis.`;
+            : singleImageGuide;
 
-        const prompt = `Anda adalah asisten AI Protokol Kementerian Ketenagakerjaan Republik Indonesia (Kemnaker) yang sangat presisi dalam membaca formulir LEMBAR DISPOSISI resmi Kemnaker (${scopeTitle}).
+        const buildPrompt = (guide: string) => `Anda adalah asisten AI Protokol Kementerian Ketenagakerjaan Republik Indonesia (Kemnaker) yang sangat presisi dalam membaca formulir LEMBAR DISPOSISI resmi Kemnaker (${scopeTitle}).
 
-${imageGuide}
+${guide}
 
 PANDUAN EKSTRAKSI KETAT:
 1. SIFAT DOKUMEN (Lihat 4 kotak paling atas pada Gambar 1):
@@ -2517,10 +2677,36 @@ OUTPUT FORMAT: Kembalikan HANYA JSON valid tanpa blok markdown:
   "catatan": "-"
 }`;
 
-        const rawText = await this.callVisionModel(prompt, imagePayloads, model, 1500);
-        return this.parseDisposisiResponse(rawText, originalFileName, fallbackDocText, scope);
+        const visionResult = await this.tryExtractDisposisiVisionWithFallback(
+          buildPrompt(imageGuide),
+          imagePayloads,
+          scope,
+          originalFileName,
+          fallbackDocText,
+          4096
+        );
+        if (visionResult) {
+          return visionResult;
+        }
+
+        // Fallback: jika 5 crop multi-gambar gagal dibaca semua model, coba ulang dengan 1 gambar halaman penuh asli
+        if (visionPaths.length > 1 && validPaths[0]) {
+          console.warn(`[AiService ${scope}] Ekstraksi multi-crop gagal, mencoba fallback 1 gambar halaman penuh...`);
+          const fullPayload = [await this.buildImagePayload(validPaths[0])];
+          const fullResult = await this.tryExtractDisposisiVisionWithFallback(
+            buildPrompt(singleImageGuide),
+            fullPayload,
+            scope,
+            originalFileName,
+            fallbackDocText,
+            4096
+          );
+          if (fullResult) {
+            return fullResult;
+          }
+        }
       } catch (err) {
-        console.warn(`[AiService ${scope}] Ekstraksi Vision AI disposisi (${model}) gagal:`, err);
+        console.warn(`[AiService ${scope}] Ekstraksi Vision AI disposisi gagal:`, err);
       } finally {
         pdfService.cleanupRenderedPages(tempCropsToCleanup);
       }

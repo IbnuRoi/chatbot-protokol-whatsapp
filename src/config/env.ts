@@ -47,7 +47,7 @@ export const ENV = {
   // 2. Ekstraksi Dokumen PDF & Rekomendasi Perihal
   PDF_EXTRACTION_PROVIDER: process.env.PDF_EXTRACTION_PROVIDER || ((process.env.PDF_EXTRACTION_API_KEY || process.env.CHAT_API_KEY || process.env.OPENROUTER_API_KEY || '').startsWith('sk-') ? 'openrouter' : 'gemini'),
   PDF_EXTRACTION_API_KEY: process.env.PDF_EXTRACTION_API_KEY || process.env.GEMINI_API_KEY || '',
-  PDF_EXTRACTION_MODEL: process.env.PDF_EXTRACTION_MODEL || 'google/gemini-2.5-flash',
+  PDF_EXTRACTION_MODEL: process.env.PDF_EXTRACTION_MODEL || 'google/gemini-3-flash-preview',
 
   // Backward compatibility aliases
   AI_PROVIDER: process.env.AI_PROVIDER || 'gemini',

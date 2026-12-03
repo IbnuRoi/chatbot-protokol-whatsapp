@@ -143,6 +143,33 @@ export class ImageService {
   }
 
   /**
+   * Mengompres gambar beresolusi besar menjadi JPEG berkualitas tinggi agar ukuran payload
+   * tetap di bawah batas 5 MB provider Vision (seperti Anthropic Claude) tanpa mengorbankan keterbacaan.
+   */
+  public async compressImageBufferToJpeg(
+    imagePath: string,
+    maxWidthPx: number = 2000,
+    quality: number = 88
+  ): Promise<Buffer | null> {
+    try {
+      if (!fs.existsSync(imagePath)) return null;
+      const img = await loadImage(imagePath);
+      const scale = img.width > maxWidthPx ? maxWidthPx / img.width : 1;
+      const w = Math.max(1, Math.floor(img.width * scale));
+      const h = Math.max(1, Math.floor(img.height * scale));
+      const canvas = createCanvas(w, h);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toBuffer('image/jpeg', quality);
+    } catch (err) {
+      console.warn('[ImageService] Gagal mengompres gambar ke JPEG:', err);
+      return null;
+    }
+  }
+
+  /**
    * Memindahkan gambar dari temp ke storage upload permanen
    */
   public moveToUploadStorage(tempFilePath: string, finalFileName: string): string {
