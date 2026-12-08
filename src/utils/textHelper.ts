@@ -1271,11 +1271,11 @@ export function isTidakAdaDisposisiCheck(extractedData?: {
 }
 
 /**
- * Memformat judul event di database sesuai arahan disposisi pimpinan (Agendakan vs Mewakili Menteri vs Tidak Ada Disposisi/Pamitkan)
+ * Memformat judul event di database sesuai arahan disposisi pimpinan (Agendakan vs Diwakilkan vs Tidak Ada Disposisi/Pamitkan)
  * dengan template bold di akhir kalimat:
  * - Agendakan: <p>Judul Acara<br />\r\n<strong>(Disposisi Menaker: Agendakan)</strong></p>
- * - Mewakili Menteri: <p>Judul Acara<br />\r\n<strong>(Disposisi Menaker: Diwakilkan PEJABAT_DITUNJUK mewakili Menteri)</strong></p>
- * - Mewakili Wakil Menteri: <p>Judul Acara<br />\r\n<strong>(Disposisi Wamen: Diwakilkan PEJABAT_DITUNJUK mewakili Wakil Menteri)</strong></p>
+ * - Diwakilkan (Menaker): <p>Judul Acara<br />\r\n<strong>(Disposisi Menaker: Diwakilkan PEJABAT_DITUNJUK)</strong></p>
+ * - Diwakilkan (Wamen): <p>Judul Acara<br />\r\n<strong>(Disposisi Wamen: Diwakilkan PEJABAT_DITUNJUK)</strong></p>
  * - Tidak Ada Disposisi / Pamitkan: <p>Judul Acara<br />\r\n<strong>(Disposisi Menaker: Pamitkan / Tidak Ada Disposisi)</strong></p>
  */
 export function formatEventTitleFromDisposition(
@@ -1290,17 +1290,17 @@ export function formatEventTitleFromDisposition(
 
   const isWamen = /wamen|wakil/i.test(pemberiDisposisi || '');
   const leaderLabel = isWamen ? 'Disposisi Wamen' : 'Disposisi Menaker';
-  const mewakiliPhrase = isWamen ? 'mewakili Wakil Menteri' : 'mewakili Menteri';
 
   let suffix = '';
   if (arahanType === 'agendakan') {
     suffix = 'Agendakan';
   } else if (arahanType === 'diwakilkan') {
-    const officialClean = resolvedOfficial.replace(/^diwakilkan\s+/i, '').trim() || 'Pejabat Terkait';
-    const withMewakili = /\bmewakili\s+(?:wakil\s+)?menteri\b/i.test(officialClean)
-      ? officialClean
-      : `${officialClean} ${mewakiliPhrase}`;
-    suffix = `Diwakilkan ${withMewakili}`;
+    const officialClean =
+      resolvedOfficial
+        .replace(/^diwakilkan\s+/i, '')
+        .replace(/\s+mewakili\s+(?:wakil\s+)?menteri\b/gi, '')
+        .trim() || 'Pejabat Terkait';
+    suffix = `Diwakilkan ${officialClean}`;
   } else {
     suffix = suffixText || 'Tidak Ada Disposisi';
   }

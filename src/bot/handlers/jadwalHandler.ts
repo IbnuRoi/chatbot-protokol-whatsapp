@@ -39,18 +39,13 @@ export class JadwalHandler {
     const arahanLower = (j.arahan || '').toLowerCase();
 
     if (j.statusDisposisiCode === 2 || statusLower.includes('diwakilkan')) {
-      const mewakiliLabel = scope === 'WAMEN' ? 'mewakili Wakil Menteri' : 'mewakili Menteri';
       if (j.pejabatHadir && j.pejabatHadir !== '-' && !j.pejabatHadir.toLowerCase().includes('diwakilkan')) {
-        const pejabatClean = j.pejabatHadir.trim();
-        const suffixMewakili = /\bmewakili\s+(?:wakil\s+)?menteri\b/i.test(pejabatClean)
-          ? pejabatClean
-          : `${pejabatClean} ${mewakiliLabel}`;
-        statusKeterangan = ` *(Diwakilkan ${suffixMewakili})*`;
+        statusKeterangan = ` *(Diwakilkan ${j.pejabatHadir.trim()})*`;
       } else if (j.arahan && j.arahan.trim() !== '') {
         const arahanClean = j.arahan.trim().replace(/^[\(\[]|[\)\]]$/g, '');
         statusKeterangan = ` *(${arahanClean})*`;
       } else {
-        statusKeterangan = ` *(Diwakilkan ${mewakiliLabel})*`;
+        statusKeterangan = ` *(Diwakilkan)*`;
       }
     } else if (j.statusDisposisiCode === 3 || statusLower.includes('reschedule') || statusLower.includes('jadwalkan ulang')) {
       statusKeterangan = ` *(Dijadwalkan Ulang)*`;

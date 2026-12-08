@@ -4,8 +4,8 @@ import {
   formatEventTitleFromDisposition,
 } from '../src/utils/textHelper';
 
-describe('formatEventTitleFromDisposition — teks Disposisi Diwakilkan mewakili Menteri/Wakil Menteri', () => {
-  it('menambahkan "Diwakilkan [pejabat] mewakili Menteri" pada Disposisi Menaker', () => {
+describe('formatEventTitleFromDisposition — teks Disposisi Menaker/Wamen: Diwakilkan [Pejabat]', () => {
+  it('menghasilkan "Disposisi Menaker: Diwakilkan [pejabat]" tanpa teks mewakili Menteri', () => {
     const html = formatEventTitleFromDisposition(
       '<p>Menghadiri Rapat Koordinasi Nasional<br />\r\n<strong>(Belum ada disposisi)</strong></p>',
       'diwakilkan',
@@ -13,7 +13,7 @@ describe('formatEventTitleFromDisposition — teks Disposisi Diwakilkan mewakili
       'Menteri Ketenagakerjaan RI'
     );
     expect(html).toBe(
-      '<p>Menghadiri Rapat Koordinasi Nasional<br />\r\n<strong>(Disposisi Menaker: Diwakilkan Sekretaris Jenderal mewakili Menteri)</strong></p>'
+      '<p>Menghadiri Rapat Koordinasi Nasional<br />\r\n<strong>(Disposisi Menaker: Diwakilkan Sekretaris Jenderal)</strong></p>'
     );
   });
 
@@ -25,11 +25,11 @@ describe('formatEventTitleFromDisposition — teks Disposisi Diwakilkan mewakili
       'Menteri Ketenagakerjaan RI'
     );
     expect(html).toContain(
-      '<strong>(Disposisi Menaker: Diwakilkan Dirjen Binalavotas & Karo Umum mewakili Menteri)</strong>'
+      '<strong>(Disposisi Menaker: Diwakilkan Dirjen Binalavotas & Karo Umum)</strong>'
     );
   });
 
-  it('tidak menggandakan kata "Diwakilkan" atau "mewakili Menteri" jika sudah ada', () => {
+  it('tidak menggandakan kata "Diwakilkan" dan membersihkan sisa "mewakili Menteri" jika ada', () => {
     const html = formatEventTitleFromDisposition(
       'Menghadiri Acara X',
       'diwakilkan',
@@ -37,11 +37,11 @@ describe('formatEventTitleFromDisposition — teks Disposisi Diwakilkan mewakili
       'Menteri Ketenagakerjaan RI'
     );
     expect(html).toContain(
-      '<strong>(Disposisi Menaker: Diwakilkan Sekretaris Jenderal mewakili Menteri)</strong>'
+      '<strong>(Disposisi Menaker: Diwakilkan Sekretaris Jenderal)</strong>'
     );
   });
 
-  it('menggunakan "Disposisi Wamen: Diwakilkan ... mewakili Wakil Menteri" untuk disposisi Wamen', () => {
+  it('menghasilkan "Disposisi Wamen: Diwakilkan [pejabat]" untuk disposisi Wamen', () => {
     const html = formatEventTitleFromDisposition(
       'Menghadiri Forum Ketenagakerjaan',
       'diwakilkan',
@@ -49,7 +49,7 @@ describe('formatEventTitleFromDisposition — teks Disposisi Diwakilkan mewakili
       'Wakil Menteri Ketenagakerjaan RI'
     );
     expect(html).toContain(
-      '<strong>(Disposisi Wamen: Diwakilkan Staf Khusus Wamen mewakili Wakil Menteri)</strong>'
+      '<strong>(Disposisi Wamen: Diwakilkan Staf Khusus Wamen)</strong>'
     );
   });
 
@@ -67,12 +67,12 @@ describe('formatEventTitleFromDisposition — teks Disposisi Diwakilkan mewakili
       'Menteri Ketenagakerjaan RI'
     );
     expect(updated).toBe(
-      '<p>Menghadiri Rakor<br />\r\n<strong>(Disposisi Menaker: Diwakilkan Inspektur Jenderal mewakili Menteri)</strong></p>'
+      '<p>Menghadiri Rakor<br />\r\n<strong>(Disposisi Menaker: Diwakilkan Inspektur Jenderal)</strong></p>'
     );
 
     const parsed = extractEventTitleDetails(updated);
     expect(parsed.cleanTitle).toBe('Menghadiri Rakor');
-    expect(parsed.arahan).toBe('Diwakilkan Inspektur Jenderal mewakili Menteri');
+    expect(parsed.arahan).toBe('Diwakilkan Inspektur Jenderal');
   });
 
   it('tetap mempertahankan format Agendakan dan Tidak Ada Disposisi', () => {
