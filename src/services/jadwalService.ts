@@ -211,51 +211,51 @@ export class JadwalService {
 
     const eventStatusFilter: Prisma.eventsWhereInput = onlyDiagendakan ? { status: 1n } : {};
 
-    // 1. Ambil events berdasarkan event_time_start
-    const eventsByTime = await client.events.findMany({
-      where: {
-        deleted_at: null,
-        event_time_start: {
-          gte: safeStart,
-          lte: safeEnd,
+    // 1 & 2. Ambil events dan letters pada rentang tanggal target secara PARALEL
+    const [eventsByTime, lettersOnDate] = await Promise.all([
+      client.events.findMany({
+        where: {
+          deleted_at: null,
+          event_time_start: {
+            gte: safeStart,
+            lte: safeEnd,
+          },
+          ...eventStatusFilter,
         },
-        ...eventStatusFilter,
-      },
-      orderBy: [
-        { event_time_start: 'asc' },
-        { id: 'asc' },
-      ],
-      take: takeLimit,
-    });
-
-    // 2. Ambil letters pada rentang tanggal target
-    const lettersOnDate = await client.letters.findMany({
-      where: {
-        deleted_at: null,
-        date_event: {
-          gte: letterDateStart,
-          lte: letterDateEnd,
+        orderBy: [
+          { event_time_start: 'asc' },
+          { id: 'asc' },
+        ],
+        take: takeLimit,
+      }),
+      client.letters.findMany({
+        where: {
+          deleted_at: null,
+          date_event: {
+            gte: letterDateStart,
+            lte: letterDateEnd,
+          },
         },
-      },
-      select: {
-        id: true,
-        letter_category_id: true,
-        agenda_number: true,
-        number_or_date: true,
-        file: true,
-        date_event: true,
-        time_event: true,
-        time_event_finish: true,
-        place_event: true,
-        subject: true,
-        from: true,
-        pic_name: true,
-        pic_phone_number: true,
-        pic_json: true,
-        status: true,
-      },
-      take: takeLimit,
-    });
+        select: {
+          id: true,
+          letter_category_id: true,
+          agenda_number: true,
+          number_or_date: true,
+          file: true,
+          date_event: true,
+          time_event: true,
+          time_event_finish: true,
+          place_event: true,
+          subject: true,
+          from: true,
+          pic_name: true,
+          pic_phone_number: true,
+          pic_json: true,
+          status: true,
+        },
+        take: takeLimit,
+      }),
+    ]);
 
     const letterIdsOnDate = lettersOnDate.map((l) => l.id);
 

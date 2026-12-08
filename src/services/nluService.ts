@@ -6,6 +6,7 @@ import {
   normalizeUserInput,
   isFuzzyMatch,
 } from '../utils/textHelper';
+import { nluLlmResponseSchema } from './ai/schemas';
 
 export type NluIntent =
   | 'GREETING'
@@ -58,6 +59,42 @@ export interface NluResult {
 
 export class NluService {
   private client: OpenAI | null = null;
+  private intentCache = new Map<string, { result: NluResult; cachedAt: number }>();
+  private readonly INTENT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 menit
+  private readonly INTENT_CACHE_MAX_SIZE = 200;
+
+  public clearIntentCache(): void {
+    this.intentCache.clear();
+  }
+
+  private getWibDateKey(): string {
+    const wib = new Date(Date.now() + 7 * 3600000);
+    return wib.toISOString().slice(0, 10);
+  }
+
+  private getCachedIntent(cacheKey: string): NluResult | null {
+    const hit = this.intentCache.get(cacheKey);
+    if (!hit) return null;
+    if (Date.now() - hit.cachedAt > this.INTENT_CACHE_TTL_MS) {
+      this.intentCache.delete(cacheKey);
+      return null;
+    }
+    return {
+      ...hit.result,
+      entities: { ...hit.result.entities },
+    };
+  }
+
+  private setCachedIntent(cacheKey: string, result: NluResult): void {
+    if (this.intentCache.size >= this.INTENT_CACHE_MAX_SIZE) {
+      const oldestKey = this.intentCache.keys().next().value;
+      if (oldestKey) this.intentCache.delete(oldestKey);
+    }
+    this.intentCache.set(cacheKey, {
+      result: { ...result, entities: { ...result.entities } },
+      cachedAt: Date.now(),
+    });
+  }
 
   private getClient(): OpenAI | null {
     const apiKey = (ENV.CHAT_API_KEY || ENV.OPENROUTER_API_KEY || '').trim();
@@ -68,7 +105,7 @@ export class NluService {
       this.client = new OpenAI({
         baseURL: 'https://openrouter.ai/api/v1',
         apiKey,
-        timeout: 15000,
+        timeout: 6000,
         defaultHeaders: {
           'HTTP-Referer': 'https://kemnaker.go.id',
           'X-Title': 'Kemnaker Protokol WhatsApp Bot',
@@ -487,6 +524,99 @@ export class NluService {
       };
     }
 
+    // 0e. Deterministic Fast-Path untuk permintaan harian berfrekuensi tinggi (respon < 5ms tanpa tunggu LLM)
+    const isActiveFormState =
+      currentState.startsWith('SURAT_MASUK_') ||
+      currentState.startsWith('DISPOSISI_') ||
+      currentState.startsWith('JADWAL_ARAHAN_');
+
+    if (!isActiveFormState) {
+      const hasJadwalNoun = /\b(?:jadwal|agenda|kegiatan|acara)\b/i.test(normLowerText);
+      const hasSuratNoun = /\b(?:surat|disposisi)\b/i.test(normLowerText);
+
+      // Fast-path: Bantuan / Panduan
+      if (/^(?:bantuan|help|panduan|cara\s*pakai|petunjuk|fitur)(?:\s+(?:bot|ini|dong|min|ya))?[?!.]*$/i.test(normLowerText)) {
+        return {
+          intent: 'BANTUAN',
+          confidence: 1.0,
+          conversationalReply: `Baik ${userName}, berikut panduan penggunaan asisten Protokol:`,
+          entities: {},
+        };
+      }
+
+      // Fast-path: Riwayat Surat Terbaru
+      if (
+        /^(?:lihat\s+|cek\s+|tampilkan\s+|daftar\s+)?(?:riwayat\s*surat(?:\s*(?:masuk|terbaru|terkini))?|daftar\s*surat\s*masuk(?:\s*terbaru)?|surat\s*masuk\s*(?:terbaru|terkini))(?:\s+(?:dong|min|ya))?[?!.]*$/i.test(
+          normLowerText
+        )
+      ) {
+        return {
+          intent: 'RIWAYAT',
+          confidence: 1.0,
+          conversationalReply: `Baik ${userName}, berikut riwayat surat masuk terbaru:`,
+          entities: {},
+        };
+      }
+
+      // Fast-path: Jadwal Hari Ini / Besok / Selanjutnya / Mendatang / Rentang Hari
+      if (hasJadwalNoun && !hasSuratNoun) {
+        const fastRange = extractDateRangeFromText(cleanText);
+        if (fastRange) {
+          return {
+            intent: 'JADWAL_RENTANG',
+            confidence: 0.98,
+            conversationalReply: `Baik ${userName}, berikut jadwal kegiatan untuk ${fastRange.label}:`,
+            entities: {
+              rentangHari: fastRange.daysCount,
+              rentangLabel: fastRange.label,
+            },
+          };
+        }
+
+        if (/\b(?:hari\s*ini|hr\s*ini|today)\b/i.test(normLowerText) && normLowerText.length <= 65) {
+          return {
+            intent: 'JADWAL_HARI_INI',
+            confidence: 0.98,
+            conversationalReply: `Baik ${userName}, ini jadwal kegiatan protokol hari ini:`,
+            entities: {},
+          };
+        }
+
+        if (/\b(?:besok|bsk|esok|tomorrow)\b/i.test(normLowerText) && normLowerText.length <= 65) {
+          return {
+            intent: 'JADWAL_BESOK',
+            confidence: 0.98,
+            conversationalReply: `Baik ${userName}, ini jadwal kegiatan protokol besok:`,
+            entities: {},
+          };
+        }
+
+        if (/\b(?:berikutnya|selanjutnya|terdekat|next)\b/i.test(normLowerText) && normLowerText.length <= 65) {
+          return {
+            intent: 'JADWAL_BERIKUTNYA',
+            confidence: 0.98,
+            conversationalReply: `Baik ${userName}, ini jadwal kegiatan protokol terdekat berikutnya:`,
+            entities: {},
+          };
+        }
+
+        if (/\b(?:mendatang|akan\s*datang|upcoming)\b/i.test(normLowerText) && normLowerText.length <= 65) {
+          return {
+            intent: 'JADWAL_MENDATANG',
+            confidence: 0.98,
+            conversationalReply: `Baik ${userName}, ini daftar jadwal kegiatan protokol mendatang:`,
+            entities: {},
+          };
+        }
+      }
+    }
+
+    const intentCacheKey = `${this.getWibDateKey()}::${currentState}::${normLowerText}`;
+    const cachedIntent = this.getCachedIntent(intentCacheKey);
+    if (cachedIntent) {
+      return cachedIntent;
+    }
+
     const client = this.getClient();
 
     if (!client) {
@@ -646,33 +776,24 @@ export class NluService {
         return this.heuristicFallback(cleanText, userName, currentState);
       }
 
-      let parsed: any;
+      let rawParsed: unknown;
       try {
-        parsed = JSON.parse(jsonStringToParse);
+        rawParsed = JSON.parse(jsonStringToParse);
       } catch (parseErr) {
         console.warn(`[NLU Service] JSON parse failed, falling back to heuristic:`, parseErr);
         return this.heuristicFallback(cleanText, userName, currentState);
       }
 
-      let intent = (parsed.intent || 'UNKNOWN') as NluIntent;
+      const validated = nluLlmResponseSchema.safeParse(rawParsed);
+      if (!validated.success) {
+        console.warn(`[NLU Service] Zod schema validation failed, falling back to heuristic.`);
+        return this.heuristicFallback(cleanText, userName, currentState);
+      }
+
+      const parsed = validated.data;
+      let intent = parsed.intent as NluIntent;
       const entities: NluEntities = {
-        keyword: parsed.entities?.keyword || undefined,
-        tanggal: parsed.entities?.tanggal || undefined,
-        rentangHari: parsed.entities?.rentangHari || undefined,
-        rentangLabel: parsed.entities?.rentangLabel || undefined,
-        location: parsed.entities?.location || undefined,
-        sender: parsed.entities?.sender || undefined,
-        categoryFilter: parsed.entities?.categoryFilter || undefined,
-        nomorSurat: parsed.entities?.nomorSurat || undefined,
-        jenisSurat: parsed.entities?.jenisSurat || undefined,
-        agendaAction: parsed.entities?.agendaAction || undefined,
-        customAgenda: parsed.entities?.customAgenda || undefined,
-        tipeSurat: parsed.entities?.tipeSurat || undefined,
-        reviewAction: parsed.entities?.reviewAction || undefined,
-        fieldToEdit: parsed.entities?.fieldToEdit || undefined,
-        instansiKategori: parsed.entities?.instansiKategori || undefined,
-        perihalAction: parsed.entities?.perihalAction || undefined,
-        finalAction: parsed.entities?.finalAction || undefined,
+        ...parsed.entities,
       };
 
       // Deteksi rentang hari percakapan secara deterministik (contoh: "2 hari kedepan", "3 hari ke depan", "5 hari kedepan", "seminggu kedepan", "dua minggu kedepan")
@@ -760,13 +881,17 @@ export class NluService {
 
       console.log(`🎯 [OpenRouter NLU] Berhasil: intent="${intent}", reply="${parsed.conversationalReply}"`);
 
-      return {
+      const finalResult: NluResult = {
         intent,
         confidence: 0.95,
         conversationalReply:
           parsed.conversationalReply || `Halo ${userName}, ada yang bisa saya bantu hari ini?`,
         entities,
       };
+      if (intent !== 'UNKNOWN' && intent !== 'SUBMIT_STEP') {
+        this.setCachedIntent(intentCacheKey, finalResult);
+      }
+      return finalResult;
     } catch (error) {
       console.warn('[NLU Service] OpenRouter API error or timeout, falling back to heuristic:', error);
       return this.heuristicFallback(cleanText, userName, currentState);
@@ -1553,7 +1678,7 @@ export class NluService {
         lower.includes('status') ||
         lower.includes('pantau') ||
         lower.includes('lihat') ||
-        lower.includes('posisi') ||
+        /\bposisi\b/i.test(lower) ||
         lower.includes('progress') ||
         lower.includes('sudah') ||
         lower.includes('belum');

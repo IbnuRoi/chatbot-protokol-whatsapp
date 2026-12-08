@@ -1,8 +1,111 @@
 import { ENV } from '../../config/env';
 import { BotResponse, BotReplyOptions, BotReplyButton, BotReplyList } from '../types';
+import { createLogger } from '../../utils/logger';
+
+const log = createLogger('meta-client');
+
+interface MetaApiErrorBody {
+  error?: {
+    message?: string;
+    type?: string;
+    code?: number;
+    error_subcode?: number;
+    fbtrace_id?: string;
+  };
+}
 
 export class MetaClient {
   private baseUrl = 'https://graph.facebook.com/v21.0';
+
+  /**
+   * Wrapper fetch dengan timeout & 1x retry otomatis khusus untuk gangguan jaringan / HTTP 5xx / 429
+   */
+  private async fetchWithTransientRetry(
+    url: string,
+    init: RequestInit,
+    timeoutMs: number = 15000
+  ): Promise<Response> {
+    const maxAttempts = 2;
+    let lastErr: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const res = await fetch(url, {
+          ...init,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+
+        if ((res.status >= 500 || res.status === 429) && attempt < maxAttempts) {
+          log.warn({ url, status: res.status, attempt }, 'Meta API transient HTTP error, retrying once');
+          await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+          continue;
+        }
+        return res;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < maxAttempts) {
+          log.warn(
+            { err: err instanceof Error ? err.message : String(err), attempt },
+            'Meta API network error, retrying once'
+          );
+          await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw lastErr;
+  }
+
+  private logMetaApiFailure(context: string, to: string, status: number, data: MetaApiErrorBody): void {
+    const errObj = data?.error;
+    log.error(
+      {
+        context,
+        to,
+        httpStatus: status,
+        metaCode: errObj?.code,
+        metaSubcode: errObj?.error_subcode,
+        metaType: errObj?.type,
+        fbtraceId: errObj?.fbtrace_id,
+        metaMessage: errObj?.message,
+      },
+      `Gagal ${context} via Meta Graph API`
+    );
+    console.error(
+      `❌ [Meta Client Outbound] Gagal ${context} ke ${to} (HTTP ${status}, code=${errObj?.code ?? '-'}, subcode=${errObj?.error_subcode ?? '-'}, fbtrace=${errObj?.fbtrace_id ?? '-'}):`,
+      errObj?.message || JSON.stringify(data)
+    );
+  }
+
+  /**
+   * Menandai pesan masuk sebagai sudah dibaca (centang biru di WhatsApp pengguna) secara best-effort
+   */
+  public async markMessageAsRead(messageId: string, phoneNumberId?: string): Promise<boolean> {
+    const token = this.getCleanToken();
+    const phoneId = phoneNumberId || ENV.META_PHONE_NUMBER_ID;
+    if (!token || !phoneId || !messageId) return false;
+
+    try {
+      const res = await fetch(`${this.baseUrl}/${phoneId}/messages`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          status: 'read',
+          message_id: messageId,
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
 
   /**
    * Mengambil token akses Meta yang bersih.
@@ -73,7 +176,7 @@ export class MetaClient {
 
     try {
       const url = `${this.baseUrl}/${phoneId}/messages`;
-      const res = await fetch(url, {
+      const res = await this.fetchWithTransientRetry(url, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -93,13 +196,15 @@ export class MetaClient {
 
       const data: any = await res.json();
       if (!res.ok) {
-        console.error(`❌ [Meta Client Outbound] Gagal kirim pesan teks ke ${to}:`, data?.error?.message || data);
+        this.logMetaApiFailure('kirim pesan teks', to, res.status, data);
         return false;
       }
 
+      log.info({ to, messageId: data?.messages?.[0]?.id }, 'Berhasil kirim pesan teks');
       console.log(`📤 [Meta Client Outbound] Berhasil kirim teks ke ${to} (Message ID: ${data?.messages?.[0]?.id || '-'})`);
       return true;
     } catch (err: any) {
+      log.error({ to, err: err?.message || String(err) }, 'Network error kirim teks');
       console.error(`❌ [Meta Client Outbound] Network error kirim teks ke ${to}:`, err.message || err);
       return false;
     }
@@ -171,7 +276,7 @@ export class MetaClient {
 
     try {
       const url = `${this.baseUrl}/${phoneId}/messages`;
-      const res = await fetch(url, {
+      const res = await this.fetchWithTransientRetry(url, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -188,6 +293,7 @@ export class MetaClient {
 
       const data: any = await res.json();
       if (!res.ok) {
+        this.logMetaApiFailure('kirim tombol interaktif', to, res.status, data);
         console.warn(
           `⚠️ [Meta Client] Gagal mengirim tombol interaktif (${data?.error?.message || JSON.stringify(data)}). Melakukan fallback ke teks biasa...`
         );
@@ -282,7 +388,7 @@ export class MetaClient {
 
     try {
       const url = `${this.baseUrl}/${phoneId}/messages`;
-      const res = await fetch(url, {
+      const res = await this.fetchWithTransientRetry(url, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -299,6 +405,7 @@ export class MetaClient {
 
       const data: any = await res.json();
       if (!res.ok) {
+        this.logMetaApiFailure('kirim list interaktif', to, res.status, data);
         console.warn(
           `⚠️ [Meta Client] Gagal mengirim list interaktif (${data?.error?.message || JSON.stringify(data)}). Melakukan fallback ke teks biasa...`
         );
@@ -421,14 +528,19 @@ export class MetaClient {
 
     try {
       // 1. Ambil direct download URL dari media metadata
-      const metaRes = await fetch(`${this.baseUrl}/${mediaId}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
+      const metaRes = await this.fetchWithTransientRetry(
+        `${this.baseUrl}/${mediaId}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
         },
-      });
+        15000
+      );
 
       if (!metaRes.ok) {
         const errData = await metaRes.text();
+        log.error({ mediaId, status: metaRes.status, errData }, 'Gagal mendapatkan URL media Meta');
         console.error(`❌ [Meta Client] Gagal mendapatkan URL media (${mediaId}):`, errData);
         return null;
       }
@@ -443,11 +555,15 @@ export class MetaClient {
       }
 
       // 2. Unduh konten biner berkas dari CDN Meta
-      const fileRes = await fetch(downloadUrl, {
-        headers: {
-          Authorization: `Bearer ${token}`,
+      const fileRes = await this.fetchWithTransientRetry(
+        downloadUrl,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
         },
-      });
+        25000
+      );
 
       if (!fileRes.ok) {
         console.error(`❌ [Meta Client] Gagal mengunduh biner berkas dari Meta CDN (${fileRes.status})`);

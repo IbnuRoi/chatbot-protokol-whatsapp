@@ -1,4 +1,7 @@
+import fs from 'fs';
+import path from 'path';
 import { ProtocolScope } from '../database/dbManager';
+import { ENV } from '../config/env';
 
 export { ProtocolScope };
 
@@ -171,9 +174,104 @@ export interface UserSession {
   jadwalSearchResults?: any[];
 }
 
-class SessionService {
+export class SessionService {
   private sessions: Map<string, UserSession> = new Map();
   private readonly TIMEOUT_MS = 30 * 60 * 1000; // 30 menit
+  private readonly snapshotPath: string | null;
+  private persistTimer: NodeJS.Timeout | null = null;
+
+  constructor(customSnapshotPath?: string | null) {
+    const isTestEnv = Boolean(process.env.VITEST || process.env.NODE_ENV === 'test');
+    if (customSnapshotPath !== undefined) {
+      this.snapshotPath = customSnapshotPath;
+    } else if (isTestEnv) {
+      this.snapshotPath = null;
+    } else {
+      this.snapshotPath = path.resolve(ENV.TEMP_STORAGE_PATH, '..', '.sessions.json');
+    }
+
+    if (this.snapshotPath) {
+      this.loadSnapshot();
+    }
+  }
+
+  private schedulePersist(): void {
+    if (!this.snapshotPath) return;
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+    }
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.saveSnapshotNow();
+    }, 250);
+    if (typeof this.persistTimer.unref === 'function') {
+      this.persistTimer.unref();
+    }
+  }
+
+  /**
+   * Menyimpan snapshot sesi aktif ke disk secara atomik agar draft pengguna tidak hilang saat `pm2 reload`
+   */
+  public saveSnapshotNow(): void {
+    if (!this.snapshotPath) return;
+    try {
+      const now = Date.now();
+      const activeEntries: Array<Record<string, unknown>> = [];
+      for (const session of this.sessions.values()) {
+        if (now - session.lastActive.getTime() <= this.TIMEOUT_MS) {
+          activeEntries.push({
+            ...session,
+            lastActive: session.lastActive.toISOString(),
+          });
+        }
+      }
+      const dir = path.dirname(this.snapshotPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const tmpPath = `${this.snapshotPath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify({ savedAt: new Date().toISOString(), sessions: activeEntries }), 'utf8');
+      fs.renameSync(tmpPath, this.snapshotPath);
+    } catch (err) {
+      console.warn('⚠️ [Session] Gagal menyimpan snapshot sesi ke disk:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  /**
+   * Memulihkan sesi aktif yang belum kedaluwarsa dari snapshot disk saat startup
+   */
+  public loadSnapshot(): number {
+    if (!this.snapshotPath || !fs.existsSync(this.snapshotPath)) return 0;
+    try {
+      const raw = fs.readFileSync(this.snapshotPath, 'utf8');
+      if (!raw.trim()) return 0;
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed?.sessions) ? parsed.sessions : [];
+      const now = Date.now();
+      let restored = 0;
+
+      for (const item of list) {
+        if (!item?.whatsappNumber || !item?.lastActive) continue;
+        const lastActiveDate = new Date(item.lastActive);
+        if (Number.isNaN(lastActiveDate.getTime())) continue;
+        if (now - lastActiveDate.getTime() > this.TIMEOUT_MS) continue;
+
+        this.sessions.set(item.whatsappNumber, {
+          ...item,
+          lastActive: lastActiveDate,
+        });
+        restored++;
+      }
+
+      if (restored > 0) {
+        console.log(`🔄 [Session] Berhasil memulihkan ${restored} sesi aktif dari snapshot sebelum reload.`);
+      }
+      return restored;
+    } catch (err) {
+      console.warn('⚠️ [Session] Gagal memuat snapshot sesi dari disk (diabaikan):', err instanceof Error ? err.message : err);
+      return 0;
+    }
+  }
 
   public getSession(whatsappNumber: string): UserSession | undefined {
     const session = this.sessions.get(whatsappNumber);
@@ -210,6 +308,7 @@ class SessionService {
       lastActive: new Date(),
     };
     this.sessions.set(whatsappNumber, session);
+    this.schedulePersist();
     return session;
   }
 
@@ -219,6 +318,7 @@ class SessionService {
       if (!session.allowedScopes || session.allowedScopes.includes(scope)) {
         session.scope = scope;
         session.lastActive = new Date();
+        this.schedulePersist();
       } else {
         console.warn(`[Session] Penolakan pengalihan scope [${scope}] untuk nomor ${whatsappNumber} (Otorisasi: ${session.allowedScopes?.join(',')})`);
       }
@@ -230,6 +330,7 @@ class SessionService {
     if (session) {
       session.state = state;
       session.lastActive = new Date();
+      this.schedulePersist();
     }
   }
 
@@ -241,6 +342,7 @@ class SessionService {
         ...partialDraft,
       };
       session.lastActive = new Date();
+      this.schedulePersist();
     }
   }
 
@@ -248,6 +350,7 @@ class SessionService {
     const session = this.getSession(whatsappNumber);
     if (session) {
       session.draftSurat = undefined;
+      this.schedulePersist();
     }
   }
 
@@ -259,6 +362,7 @@ class SessionService {
         ...partialDraft,
       };
       session.lastActive = new Date();
+      this.schedulePersist();
     }
   }
 
@@ -267,6 +371,7 @@ class SessionService {
     if (session) {
       session.draftDisposisi = undefined;
       session.selectedSuratId = undefined;
+      this.schedulePersist();
     }
   }
 
@@ -278,6 +383,7 @@ class SessionService {
         ...partialDraft,
       };
       session.lastActive = new Date();
+      this.schedulePersist();
     }
   }
 
@@ -285,6 +391,7 @@ class SessionService {
     const session = this.getSession(whatsappNumber);
     if (session) {
       session.draftJadwalArahan = undefined;
+      this.schedulePersist();
     }
   }
 
@@ -302,11 +409,13 @@ class SessionService {
       session.jadwalSearchKeyword = undefined;
       session.jadwalSearchResults = undefined;
       session.lastActive = new Date();
+      this.schedulePersist();
     }
   }
 
   public deleteSession(whatsappNumber: string): void {
     this.sessions.delete(whatsappNumber);
+    this.schedulePersist();
   }
 }
 

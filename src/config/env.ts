@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import { z } from 'zod';
 
 dotenv.config({ override: true });
 
@@ -109,6 +110,7 @@ export const ENV = {
   // 3. Meta WhatsApp Cloud API Configuration
   META_VERIFY_TOKEN: process.env.META_VERIFY_TOKEN || '',
   META_WA_TOKEN: process.env.META_WA_TOKEN || '',
+  META_APP_SECRET: process.env.META_APP_SECRET || '',
   META_PHONE_NUMBER_ID: process.env.META_PHONE_NUMBER_ID || '',
   META_PHONE_NUMBER_ID_MENAKER: process.env.META_PHONE_NUMBER_ID_MENAKER || process.env.META_PHONE_NUMBER_ID || '',
   META_PHONE_NUMBER_ID_WAMEN: process.env.META_PHONE_NUMBER_ID_WAMEN || process.env.META_WA_PHONE_NUMBER_ID_WAMEN || '',
@@ -147,4 +149,79 @@ if (!fs.existsSync(ENV.DISPOSITION_STORAGE_PATH_WAMEN)) {
   try {
     fs.mkdirSync(ENV.DISPOSITION_STORAGE_PATH_WAMEN, { recursive: true });
   } catch {}
+}
+
+const envSchema = z.object({
+  WHATSAPP_PROVIDER: z.enum(['meta', 'baileys']).default('baileys'),
+  META_WEBHOOK_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  DB_PORT: z.coerce.number().int().min(1).max(65535).default(5432),
+  SSH_PORT: z.coerce.number().int().min(1).max(65535).default(22),
+});
+
+export interface EnvValidationReport {
+  valid: boolean;
+  warnings: string[];
+  errors: string[];
+  metaSignatureVerificationEnabled: boolean;
+}
+
+/**
+ * Memvalidasi konfigurasi environment saat startup menggunakan skema Zod
+ * tanpa membocorkan nilai rahasia (token/password/API key).
+ */
+export function validateEnvConfig(rawEnv: NodeJS.ProcessEnv = process.env): EnvValidationReport {
+  const warnings: string[] = [];
+  const errors: string[] = [];
+
+  const parsed = envSchema.safeParse({
+    WHATSAPP_PROVIDER: (rawEnv.WHATSAPP_PROVIDER || 'baileys').toLowerCase(),
+    META_WEBHOOK_PORT: rawEnv.META_WEBHOOK_PORT || rawEnv.PORT || 3000,
+    DB_PORT: rawEnv.DB_PORT || 5432,
+    SSH_PORT: rawEnv.SSH_PORT || 22,
+  });
+
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      errors.push(`${issue.path.join('.')}: ${issue.message}`);
+    }
+  }
+
+  const provider = (rawEnv.WHATSAPP_PROVIDER || 'baileys').toLowerCase();
+  const hasDbConfig = Boolean(rawEnv.DATABASE_URL || (rawEnv.DB_HOST && rawEnv.DB_NAME));
+  if (!hasDbConfig) {
+    warnings.push('Konfigurasi database utama (DATABASE_URL atau DB_HOST + DB_NAME) belum lengkap.');
+  }
+
+  const metaToken = (rawEnv.META_WA_TOKEN || '').trim();
+  const metaPhoneId = (rawEnv.META_PHONE_NUMBER_ID_MENAKER || rawEnv.META_PHONE_NUMBER_ID || '').trim();
+  const metaVerifyToken = (rawEnv.META_VERIFY_TOKEN || '').trim();
+  const metaAppSecret = (rawEnv.META_APP_SECRET || '').trim();
+
+  if (provider === 'meta') {
+    if (!metaToken) {
+      errors.push('META_WA_TOKEN wajib diisi ketika WHATSAPP_PROVIDER=meta.');
+    } else if (metaToken.includes('ZDZDEAA') || (metaToken.match(/EAA/g) || []).length > 1) {
+      warnings.push('META_WA_TOKEN terdeteksi tertempel ganda (lebih dari 1 token EAA). Periksa file .env.');
+    }
+    if (!metaPhoneId) {
+      errors.push('META_PHONE_NUMBER_ID wajib diisi ketika WHATSAPP_PROVIDER=meta.');
+    }
+    if (!metaVerifyToken) {
+      warnings.push('META_VERIFY_TOKEN kosong; verifikasi GET webhook Meta akan selalu ditolak (403).');
+    }
+  }
+
+  const hasAiKey = Boolean(
+    (rawEnv.CHAT_API_KEY || rawEnv.OPENROUTER_API_KEY || rawEnv.PDF_EXTRACTION_API_KEY || rawEnv.GEMINI_API_KEY || '').trim()
+  );
+  if (!hasAiKey) {
+    warnings.push('API key AI (CHAT_API_KEY / OPENROUTER_API_KEY / PDF_EXTRACTION_API_KEY) kosong; bot akan berjalan dalam mode heuristik.');
+  }
+
+  return {
+    valid: errors.length === 0,
+    warnings,
+    errors,
+    metaSignatureVerificationEnabled: Boolean(metaAppSecret),
+  };
 }

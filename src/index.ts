@@ -2,7 +2,9 @@ import { whatsappClient } from './bot/whatsappClient';
 import { runInteractiveSimulator } from './bot/simulator';
 import { initDatabaseConnection } from './database/connection';
 import { metaWebhookServer } from './bot/providers/metaWebhookServer';
-import { ENV } from './config/env';
+import { ENV, validateEnvConfig } from './config/env';
+import { sessionService } from './services/sessionService';
+import { pdfService } from './services/pdfService';
 
 async function main() {
   const args = process.argv.slice(2);
@@ -14,6 +16,19 @@ async function main() {
   console.log('    Kementerian Ketenagakerjaan Republik Indonesia');
   console.log('======================================================');
 
+  // Validasi konfigurasi environment saat boot (non-blocking agar mode simulator tetap jalan)
+  const envReport = validateEnvConfig();
+  if (envReport.errors.length > 0) {
+    for (const errMsg of envReport.errors) {
+      console.error(`❌ [ENV Validation] ${errMsg}`);
+    }
+  }
+  if (envReport.warnings.length > 0) {
+    for (const warnMsg of envReport.warnings) {
+      console.warn(`⚠️ [ENV Validation] ${warnMsg}`);
+    }
+  }
+
   // Inisialisasi koneksi database & SSH Tunnel jika diaktifkan
   try {
     await initDatabaseConnection();
@@ -22,6 +37,18 @@ async function main() {
     console.warn('   Sistem tetap melanjutkan startup agar Webhook/Simulator tetap aktif.');
     console.warn('   Koneksi database akan dicoba ulang secara otomatis saat query diperlukan.\n');
   }
+
+  // Bersihkan file temp yatim (> 1 jam) saat boot agar disk VPS tetap lega
+  const cleanedTemp = pdfService.cleanupStaleTempFiles();
+  if (cleanedTemp > 0) {
+    console.log(`🧹 [Startup] Membersihkan ${cleanedTemp} berkas temp lama di storage/temp.`);
+  }
+
+  const flushOnShutdown = () => {
+    sessionService.saveSnapshotNow();
+  };
+  process.once('SIGINT', flushOnShutdown);
+  process.once('SIGTERM', flushOnShutdown);
 
   if (isSimulator) {
     console.log('Mode: SIMULATOR TERMINAL (Testing Lokal)\n');

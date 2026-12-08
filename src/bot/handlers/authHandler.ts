@@ -14,9 +14,24 @@ export interface NormalizedUser {
 interface ScopeQueryResult {
   users: any[];
   failed: boolean;
+  fromCache?: boolean;
+}
+
+interface CachedUsersEntry {
+  users: any[];
+  fetchedAt: number;
 }
 
 export class AuthHandler {
+  private readonly CACHE_TTL_MS = 60 * 1000; // 60 detik
+  private userCache = new Map<ProtocolScope, CachedUsersEntry>();
+
+  /**
+   * Menghapus cache daftar pengguna (berguna untuk pengujian atau penyegaran paksa)
+   */
+  public clearCache(): void {
+    this.userCache.clear();
+  }
   /**
    * Normalisasi nomor telepon ke format standar (contoh: 6281564899515)
    * Membersihkan domain JID (@s.whatsapp.net), device ID (:0, :1), dan karakter non-digit
@@ -69,18 +84,27 @@ export class AuthHandler {
 
   /**
    * Mengambil seluruh pengguna aktif (deleted_at === null) pada scope database tertentu
+   * dengan TTL Cache 60 detik untuk memangkas latensi autentikasi per pesan menjadi < 1ms.
    */
-  private async fetchActiveUsers(scope: ProtocolScope): Promise<ScopeQueryResult> {
+  private async fetchActiveUsers(scope: ProtocolScope, forceRefresh: boolean = false): Promise<ScopeQueryResult> {
+    if (!forceRefresh) {
+      const cached = this.userCache.get(scope);
+      if (cached && Date.now() - cached.fetchedAt < this.CACHE_TTL_MS) {
+        return { users: cached.users, failed: false, fromCache: true };
+      }
+    }
+
     try {
       const client = dbManager.getClient(scope);
       const users = await client.users.findMany({
         where: { deleted_at: null },
         orderBy: { id: 'asc' },
       });
-      return { users, failed: false };
+      this.userCache.set(scope, { users, fetchedAt: Date.now() });
+      return { users, failed: false, fromCache: false };
     } catch (err: any) {
       console.error(`❌ [Auth] Gagal memeriksa tabel users pada scope [${scope}]: ${err?.message || err}`);
-      return { users: [], failed: true };
+      return { users: [], failed: true, fromCache: false };
     }
   }
 
@@ -166,13 +190,15 @@ export class AuthHandler {
     try {
       const client = dbManager.getClient(scope);
       console.log(`[Auth Auto-Link ${scope}] Menautkan WhatsApp LID ${normalized} ke pengguna aktif: "${candidate.name}" (PushName: "${pushName}")`);
-      return await client.users.update({
+      const updated = await client.users.update({
         where: { id: candidate.id },
         data: {
           device_id: normalized,
           updated_at: new Date(),
         },
       });
+      this.userCache.delete(scope);
+      return updated;
     } catch (err: any) {
       console.warn(`⚠️ [Auth Auto-Link ${scope}] Gagal memperbarui device_id: ${err?.message || err}`);
       return null;
@@ -198,12 +224,25 @@ export class AuthHandler {
 
     console.log(`[Auth] Memeriksa akses nomor: "${rawPhone}" -> Normalisasi: "${normalized}" (PushName: "${pushName || '-'}", PreferredScope: ${preferredScope || 'AUTO'})`);
 
-    // 1. Ambil user aktif dari Database Menaker dan (jika dikonfigurasi) Database Wamen
-    const menakerRes = await this.fetchActiveUsers('MENAKER');
-    const wamenRes = hasWamenDb ? await this.fetchActiveUsers('WAMEN') : { users: [], failed: false };
+    // 1. Ambil user aktif dari Database Menaker dan (jika dikonfigurasi) Database Wamen secara PARALEL
+    let [menakerRes, wamenRes] = await Promise.all([
+      this.fetchActiveUsers('MENAKER'),
+      hasWamenDb ? this.fetchActiveUsers('WAMEN') : Promise.resolve<ScopeQueryResult>({ users: [], failed: false, fromCache: false }),
+    ]);
 
     let userMenaker = this.matchActiveUser(menakerRes.users, rawPhone, normalized);
     let userWamen = hasWamenDb ? this.matchActiveUser(wamenRes.users, rawPhone, normalized) : null;
+
+    // 1b. Cache-miss bypass: jika nomor belum ditemukan di cache, segarkan 1x langsung dari DB
+    // agar pengguna baru yang baru saja didaftarkan tidak perlu menunggu 60 detik.
+    if (!userMenaker && !userWamen && (menakerRes.fromCache || wamenRes.fromCache)) {
+      [menakerRes, wamenRes] = await Promise.all([
+        this.fetchActiveUsers('MENAKER', true),
+        hasWamenDb ? this.fetchActiveUsers('WAMEN', true) : Promise.resolve<ScopeQueryResult>({ users: [], failed: false, fromCache: false }),
+      ]);
+      userMenaker = this.matchActiveUser(menakerRes.users, rawPhone, normalized);
+      userWamen = hasWamenDb ? this.matchActiveUser(wamenRes.users, rawPhone, normalized) : null;
+    }
 
     // 2. Jika cocok lewat Baileys LID di salah satu DB, cocokan juga ke DB lainnya memakai nomor HP aslinya
     if (userMenaker && !userWamen && hasWamenDb) {

@@ -131,6 +131,31 @@ export class PdfService {
   }
 
   /**
+   * Membersihkan berkas sementara yatim di storage/temp yang usianya melebihi maxAgeMs (default 1 jam)
+   * agar penyimpanan VPS tetap bersih meski terjadi crash/restart.
+   */
+  public cleanupStaleTempFiles(maxAgeMs: number = 60 * 60 * 1000, targetDir: string = ENV.TEMP_STORAGE_PATH): number {
+    let removed = 0;
+    try {
+      if (!fs.existsSync(targetDir)) return 0;
+      const now = Date.now();
+      for (const entry of fs.readdirSync(targetDir)) {
+        const fullPath = path.join(targetDir, entry);
+        try {
+          const stat = fs.statSync(fullPath);
+          if (stat.isFile() && now - stat.mtimeMs > maxAgeMs) {
+            fs.unlinkSync(fullPath);
+            removed++;
+          }
+        } catch {}
+      }
+    } catch (err) {
+      console.warn('⚠️ [PdfService] Gagal membersihkan berkas temp lama:', err instanceof Error ? err.message : err);
+    }
+    return removed;
+  }
+
+  /**
    * Memindahkan file dari temp ke storage upload (folder lokal / symlink server)
    */
   public moveToUploadStorage(tempFilePath: string, finalFileName: string, scope: ProtocolScope = 'MENAKER'): string {

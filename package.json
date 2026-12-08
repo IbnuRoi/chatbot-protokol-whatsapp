@@ -26,7 +26,14 @@
     "letters:add": "tsx src/tools/addDiverseSampleLetters.ts",
     "db:sync-sequences": "tsx src/tools/syncSequences.ts",
     "test:pdf": "tsx src/tools/generateSamplePdf.ts",
-    "build": "tsc"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "biome lint src tests",
+    "format": "biome format --write src tests",
+    "format:check": "biome format src tests",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "verify": "npm run lint && npm run typecheck && npm test"
   },
   "keywords": [
     "whatsapp",
@@ -49,13 +56,16 @@
     "pino": "^10.3.1",
     "prisma": "6.4.1",
     "qrcode-terminal": "^0.12.0",
-    "ssh2": "^1.17.0"
+    "ssh2": "^1.17.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^26.5.0",
     "@types/qrcode-terminal": "^0.12.2",
     "@types/ssh2": "^1.15.6",
     "tsx": "^4.23.13",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

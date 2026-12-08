@@ -1,156 +1,73 @@
-# Sistem Chatbot WhatsApp Administrasi Protokol
+# Sistem Chatbot WhatsApp Administrasi Protokol Kemnaker
 
-Sistem Chatbot WhatsApp otomatis berbasis **Node.js (TypeScript)** dan **Prisma ORM (SQLite)** yang dirancang untuk kebutuhan **Administrasi Protokol Kementerian Ketenagakerjaan (Kemnaker)**.
-
-Sistem ini mengimplementasikan alur lengkap sesuai dokumen flowchart resmi:
-1. **Autentikasi & Otorisasi Pengguna (Whitelist WhatsApp)**
-2. **Menu 1: Surat Masuk & Registrasi Dokumen PDF**:
-   - Pemilihan Jenis Surat (`UND`, `UNR`, `PH`, `AU`, `WR`, `LP`, `TAP`)
-   - Auto-generate Nomor Agenda (atau input manual)
-   - Pemilihan Tipe Surat (`Biasa`, `Rahasia`, `Penting`, `Tembusan`)
-   - Unggah Dokumen PDF (Validasi format, ukuran, dan scanning keamanan)
-   - Ekstraksi Teks Dokumen & AI OCR (Google Gemini AI / Fallback Regex)
-   - Konfirmasi & Koreksi Data Ekstraksi secara interaktif
-   - Pemilihan Kategori Asal Instansi (`Pemerintah`, `Serikat Kerja`, `Perusahaan`, `Lainnya`)
-   - Rekomendasi Rumusan Perihal Resmi oleh AI
-   - Konfirmasi Akhir & Transaksi Database Atomik (Penyimpanan metadata, pemindahan file ke private storage, dan audit log)
-3. **Menu 2: Jadwal Kegiatan Protokol**:
-   - Menampilkan agenda hari ini yang diurutkan berdasarkan waktu server
-   - Pencarian 1 kegiatan terdekat berikutnya yang belum terlaksana
-   - Menampilkan agenda protokol beberapa hari ke depan (mendatang)
-4. **Menu 3: Pelacakan Status Disposisi**:
-   - Pencarian berdasarkan Nomor Agenda atau Nomor Surat
-   - Menampilkan status: **SUDAH DISPOSISI** (lengkap dengan tanggal, tujuan pejabat, instruksi, dan catatan) atau **BELUM DISPOSISI**
-5. **Menu 4: Riwayat Surat Masuk**:
-   - Daftar surat masuk terpaginasi (5 surat per halaman)
-   - Tampilan rincian lengkap surat dan akses cepat status disposisi
-6. **Menu 5: Pusat Bantuan & Panduan**:
-   - Panduan lengkap seluruh fitur, cara upload PDF, dan navigasi bot
+Sistem Chatbot WhatsApp otomatis berbasis **Node.js (TypeScript)**, **Meta WhatsApp Cloud API**, dan **Prisma ORM (PostgreSQL Dual-Scope: Menaker & Wamen)** untuk kebutuhan **Administrasi Protokol Kementerian Ketenagakerjaan Republik Indonesia**.
 
 ---
 
-## 🛠️ Persyaratan Sistem
+## Dokumentasi Lengkap
 
-- **Node.js**: Versi 18+ (Rekomendasi v20 atau v24 LTS)
-- **NPM**: Bawaan Node.js
-- **OS**: Windows / Linux / macOS
-
----
-
-## 🚀 Panduan Memulai Cepat
-
-### 1. Konfigurasi Lingkungan (`.env`)
-
-Salin berkas `.env.example` menjadi `.env` (sudah otomatis dibuatkan):
-```env
-DATABASE_URL="file:./dev.db"
-
-# 1. Chat NLU & Intention Understanding (OpenRouter - Model Free)
-CHAT_API_KEY="sk-or-v1-..."      # API Key OpenRouter
-CHAT_MODEL="openrouter/free"     # Model gratis (default: openrouter/free)
-
-# 2. Ekstraksi Dokumen PDF & Rekomendasi Perihal
-PDF_EXTRACTION_PROVIDER="gemini" # Provider: "gemini" atau "openrouter"
-PDF_EXTRACTION_API_KEY=""        # API Key untuk ekstraksi (opsional, jika kosong menggunakan parser regex lokal)
-PDF_EXTRACTION_MODEL="gemini-2.5-flash"
-
-ADMIN_CONTACT="0812-3456-7890 (Admin Tim IT Protokol)"
-TEMP_STORAGE_PATH="./storage/temp"
-PRIVATE_STORAGE_PATH="./storage/private"
-```
-
-### 2. Inisialisasi Database & Seeder Data Awal
-
-Jalankan perintah ini untuk membuat tabel dan mengisi data awal (pengguna terdaftar, surat contoh, dan jadwal kegiatan):
-```bash
-npm run db:push
-npm run db:seed
-```
-
-Pengguna awal yang telah terdaftar dalam seed:
-- `6281200001111` : Ibnu (Staf Protokol) - *Akun default simulator*
-- `6281234567890` : Ahmad Faisal (Admin Protokol)
-- `6281198765432` : Bpk. Sekretaris Jenderal (Pimpinan)
+| Dokumen | Isi |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Arsitektur end-to-end, diagram alur webhook, isolasi dual-scope Menaker/Wamen, dan peta modul `src/` |
+| [docs/CHATBOT_FLOWS.md](docs/CHATBOT_FLOWS.md) | Aturan bisnis lengkap: Surat Masuk (`UND`/`UNR`/`PH`/`AU`/`WR`/`TAP`/`LP`), Disposisi, Jadwal, Arahan Langsung, & Pencarian Terpadu |
+| [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) | Standar TypeScript, Biome lint/format, Pino structured logging, Zod validation, & kebijakan automated testing |
+| [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md) | Katalog `.env` (termasuk `META_APP_SECRET`), CI/CD + auto-rollback VPS, PM2, & troubleshooting Meta Cloud API |
 
 ---
 
-## 🎮 Cara Menjalankan
+## Fitur Utama
 
-### Opsi A: Menguji via Simulator Terminal (Rekomendasi Awal)
-Anda dapat menguji dan mencoba seluruh fitur, alur menu, serta simulasi pengunggahan PDF secara langsung di terminal tanpa harus memindai QR WhatsApp:
+1. **Autentikasi & Dual-Scope (Menaker & Wamen):** Normalisasi nomor WA otomatis, paralel DB lookup dengan TTL cache 60 detik + *cache-miss bypass*, serta perpindahan scope untuk akun akses ganda (`/menaker`, `/wamen`).
+2. **Registrasi Surat Masuk (PDF & Foto):** Ekstraksi otomatis via AI Vision, cek anti-duplikasi nomor surat, koreksi interaktif, dan kebijakan otomatis masuk kalender (`UND`/`UNR`/`PH`/`AU` dengan tanggal acara → masuk jadwal; `WR`/`TAP`/`LP`/`AU` tanpa tanggal → arsip surat saja).
+3. **Input & Pelacakan Disposisi:** Ekstraksi lembar disposisi PDF/foto, pencocokan jabatan & arahan otomatis (`dispositionMatcher`), label `Disposisi Menaker`/`Disposisi Wamen`, dan pemetaan status `Diagendakan` / `Diwakilkan` / `Reschedule`.
+4. **Jadwal Kegiatan & Arahan Langsung:** Respon instan via NLU fast-path (< 5ms) + query paralel `events` & `letters`, serta input jadwal arahan langsung pimpinan.
+5. **Pencarian Terpadu & Riwayat:** Pencarian paralel arsip surat & agenda jadwal dengan short-link proxy berkas PDF/gambar.
+6. **Keandalan Produksi:** Antrean pesan per-user non-blocking, *read receipt*, ack upload instan, anti *silent-failure*, persistensi sesi aman `pm2 reload`, endpoint `/health`, dan verifikasi opsional `X-Hub-Signature-256`.
+
+---
+
+## Persyaratan & Memulai Cepat
+
+- **Node.js**: v20 atau v22+ LTS
+- **PostgreSQL**: Database Menaker (& opsional Wamen)
 
 ```bash
+# 1. Install dependencies & generate Prisma Client
+npm ci
+npx prisma generate
+
+# 2. Salin konfigurasi environment
+cp .env.example .env
+
+# 3. Verifikasi kualitas kode & regression test suite
+npm run verify
+
+# 4. Build TypeScript
+npm run build
+```
+
+### Mode Menjalankan
+
+```bash
+# Produksi / Webhook Meta WhatsApp Cloud API
+npm run meta:webhook
+
+# Mode Development (watch)
+npm run meta:dev
+
+# Simulator Interaktif di Terminal (tanpa WhatsApp)
 npm run simulate
 ```
 
-**Perintah praktis dalam Simulator:**
-- `/upload` : Mengirim berkas PDF simulasi undangan resmi Kemnaker
-- `/upload <path_file.pdf>` : Mengirim berkas PDF asli dari laptop Anda
-- `/user <nomor_wa>` : Mengganti pengirim (contoh: uji nomor tidak terdaftar `6289999999`)
-- `/users` : Melihat daftar nomor yang terdaftar di whitelist
-- `/exit` : Menutup simulator
-
 ---
 
-### Opsi B: Menghubungkan ke WhatsApp Asli (Baileys QR Scan)
-Untuk menjalankan bot WhatsApp secara langsung:
+## Perintah Pengembangan & Quality Gate
 
-```bash
-npm start
-```
-
-1. Terminal akan menampilkan **QR Code**.
-2. Buka aplikasi WhatsApp di ponsel Anda > **Perangkat Tertaut (Linked Devices)** > **Tautkan Perangkat**.
-3. Pindai (scan) QR code pada terminal.
-4. Bot siap melayani pesan masuk dari nomor-nomor yang sudah terdaftar di whitelist.
-
----
-
-## 🧪 Menjalankan Tes Otomatis
-
-Untuk memastikan seluruh 8 alur logika flowchart berfungsi dengan benar (autentikasi, upload PDF, OCR, koreksi data, AI perihal, jadwal, disposisi, riwayat):
-
-```bash
-npx tsx test/verifyAllFlows.ts
-```
-
----
-
-## 📁 Struktur Proyek
-
-```
-├── prisma/
-│   ├── schema.prisma          # Skema database relasional Prisma (SQLite)
-│   └── seed.ts                # Seeder data pengguna, surat, disposisi, dan jadwal
-├── src/
-│   ├── config/
-│   │   └── env.ts             # Pengaturan lingkungan & path penyimpanan
-│   ├── database/
-│   │   └── prisma.ts          # Singleton Prisma Client
-│   ├── services/
-│   │   ├── aiService.ts       # Ekstraksi metadata & rekomendasi perihal (Gemini AI + Regex)
-│   │   ├── pdfService.ts      # Validasi keamanan PDF (%PDF-, exploit scan) & parser teks
-│   │   ├── sessionService.ts  # State machine multi-langkah per nomor WA
-│   │   ├── suratService.ts    # Transaksi database atomik registrasi surat & riwayat
-│   │   ├── jadwalService.ts   # Filter jadwal hari ini & mendatang
-│   │   └── disposisiService.ts# Pelacakan status disposisi surat
-│   ├── bot/
-│   │   ├── handlers/
-│   │   │   ├── authHandler.ts       # Autentikasi whitelist nomor
-│   │   │   ├── menuHandler.ts       # Tampilan & navigasi Menu Utama
-│   │   │   ├── suratMasukHandler.ts # Alur percakapan Surat Masuk & upload PDF
-│   │   │   ├── jadwalHandler.ts     # Alur Jadwal Kegiatan
-│   │   │   ├── disposisiHandler.ts  # Alur Status Disposisi
-│   │   │   ├── riwayatHandler.ts    # Alur Riwayat Surat (Paginasi 5 surat)
-│   │   │   └── bantuanHandler.ts    # Pusat Bantuan
-│   │   ├── messageRouter.ts   # Router pengirim pesan ke handler sesuai state
-│   │   ├── whatsappClient.ts  # Integrasi Baileys & QR Code WhatsApp
-│   │   └── simulator.ts       # Interactive CLI simulator
-│   └── index.ts               # Entry point aplikasi
-├── storage/
-│   ├── temp/                  # Folder berkas sementara saat upload
-│   └── private/               # Folder penyimpanan permanen surat PDF
-├── test/
-│   └── verifyAllFlows.ts      # Pengujian otomatis end-to-end semua fitur
-└── README.md
-```
+| Perintah | Fungsi |
+|---|---|
+| `npm run verify` | Menjalankan seluruh quality gate: `lint` → `typecheck` → `test` |
+| `npm run lint` | Analisis statis dengan **Biome** (`biome.json`) |
+| `npm run format` | Format otomatis seluruh file `src/` & `tests/` |
+| `npm run typecheck` | Pengecekan tipe TypeScript (`tsc --noEmit`) |
+| `npm test` | Menjalankan seluruh *Golden Regression Test Suite* (**Vitest**) |
+| `npm run build` | Kompilasi TypeScript ke `dist/` |
