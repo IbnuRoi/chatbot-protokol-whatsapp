@@ -239,6 +239,7 @@ export class JadwalService {
       },
       select: {
         id: true,
+        letter_category_id: true,
         agenda_number: true,
         number_or_date: true,
         file: true,
@@ -291,13 +292,16 @@ export class JadwalService {
     const mergedEvents = Array.from(eventMap.values());
     const normalizedEventItems = await this.enrichAndMapEvents(mergedEvents, scope);
 
-    // 4. Cari surat yang belum dibuatkan row di tabel events (kecuali surat TAP & LP saat filter Diagendakan aktif)
+    // 4. Cari surat yang belum dibuatkan row di tabel events
+    // Kecualikan kategori yang tidak otomatis masuk jadwal kegiatan saat input surat (TAP, WR, dan LP)
     const unlinkedLetters = lettersOnDate.filter((l) => {
       if (eventLetterIds.has(l.id.toString())) return false;
       const upperAgenda = (l.agenda_number || '').toUpperCase();
-      if (upperAgenda.includes('/TAP/')) return false;
+      const catId = l.letter_category_id !== null && l.letter_category_id !== undefined ? Number(l.letter_category_id) : null;
+      if (upperAgenda.includes('/TAP/') || catId === 8) return false;
+      if (upperAgenda.includes('/WR/') || catId === 6) return false;
+      if (upperAgenda.includes('/LP/') || catId === 7) return false;
       if (onlyDiagendakan) {
-        if (upperAgenda.includes('/LP/')) return false;
         if (l.status === null || l.status === undefined || Number(l.status) !== 1) return false;
       }
       return true;

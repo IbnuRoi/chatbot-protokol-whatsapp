@@ -1,5 +1,5 @@
 import { sessionService, BotState, UserSession, isGufronation } from '../../services/sessionService';
-import { suratService, SuratRegistrationResult } from '../../services/suratService';
+import { suratService, SuratRegistrationResult, evaluateSuratAutoEventPolicy } from '../../services/suratService';
 import { pdfService } from '../../services/pdfService';
 import { imageService } from '../../services/imageService';
 import { aiService, formatPerihalByTemplate, generateSubjectSummary, formatAsalSurat } from '../../services/aiService';
@@ -32,12 +32,16 @@ export class SuratMasukHandler {
     isConcise?: boolean;
   }): { jadwalLine: string; noteFooter: string } {
     const { result, jenisCode, dateEvent, timeEvent, placeEvent, isConcise } = params;
-    const upperAgenda = (result.nomorAgenda || '').toUpperCase();
-    const isTap = Boolean(result.isTapCategory || jenisCode === 'TAP' || upperAgenda.includes('/TAP/'));
-    const isLp = Boolean(result.isLpCategory || jenisCode === 'LP' || upperAgenda.includes('/LP/'));
-    const isAu = Boolean(jenisCode === 'AU' || upperAgenda.includes('/AU/'));
+    const policy = evaluateSuratAutoEventPolicy({
+      kategori: jenisCode,
+      nomorAgenda: result.nomorAgenda,
+      dateEvent,
+    });
+    const isTap = Boolean(result.isTapCategory || policy.isTapCategory);
+    const isLp = Boolean(result.isLpCategory || policy.isLpCategory);
+    const isWr = Boolean(result.isWrCategory || policy.isWrCategory);
     const isAuWithoutDate = Boolean(
-      result.isAuWithoutDate || (isAu && !result.eventId && !parseLetterEventDates(dateEvent).hasValidStartDate)
+      result.isAuWithoutDate || (policy.isAuCategory && !result.eventId && !policy.hasValidEventDate)
     );
 
     if (isLp) {
@@ -56,6 +60,15 @@ export class SuratMasukHandler {
         noteFooter: isConcise
           ? `\nBerkas PDF telah disimpan di sistem. Khusus surat kategori TAP (Video Ucapan / Taping), jadwal tidak langsung dimasukkan ke kalender kegiatan dan ${narasiTayang}. Silakan beri tahu saya jika ada hal lain yang bisa dibantu.`
           : `\n_Catatan: Khusus surat kategori TAP (Video Ucapan / Taping), jadwal tidak langsung dimasukkan ke kalender kegiatan dan ${narasiTayang}._\n\n`,
+      };
+    }
+
+    if (isWr) {
+      return {
+        jadwalLine: `• 📅 *Jadwal Acara*  : ⚪ Tidak Masuk Kalender Kegiatan (Kategori WR / Wawancara)\n`,
+        noteFooter: isConcise
+          ? `\nBerkas PDF telah disimpan di sistem. Khusus surat kategori WR (Wawancara), berkas hanya diarsipkan ke daftar surat dan tidak langsung dimasukkan ke jadwal kegiatan. Silakan beri tahu saya jika ada hal lain yang bisa dibantu.`
+          : `\n_Catatan: Khusus surat kategori WR (Wawancara), berkas hanya disimpan ke arsip surat dan tidak langsung dimasukkan ke jadwal kegiatan._\n\n`,
       };
     }
 
@@ -485,10 +498,15 @@ export class SuratMasukHandler {
 
     const title = isUpdated ? `📄 *DATA SURAT BERHASIL DIPERBARUI*` : `📄 *HASIL ANALISIS & EKSTRAKSI DOKUMEN*`;
 
-    const isTap = jenisCode === 'TAP' || (agendaDisplay || '').toUpperCase().includes('/TAP/');
-    const isLp = jenisCode === 'LP' || (agendaDisplay || '').toUpperCase().includes('/LP/');
-    const isAu = jenisCode === 'AU' || (agendaDisplay || '').toUpperCase().includes('/AU/');
-    const isAuWithoutDate = isAu && !parseLetterEventDates(data?.dateEvent).hasValidStartDate;
+    const autoEventPolicy = evaluateSuratAutoEventPolicy({
+      kategori: jenisCode,
+      nomorAgenda: agendaDisplay,
+      dateEvent: data?.dateEvent,
+    });
+    const isTap = autoEventPolicy.isTapCategory;
+    const isLp = autoEventPolicy.isLpCategory;
+    const isWr = autoEventPolicy.isWrCategory;
+    const isAuWithoutDate = autoEventPolicy.isAuWithoutDate;
     const narasiTayang = isTap
       ? buildNarasiPenayanganTap({
           dateEvent: data?.dateEvent,
@@ -518,6 +536,8 @@ export class SuratMasukHandler {
       (!isLp ? `• 📍 *Tempat Acara*    : ${data?.placeEvent && data.placeEvent !== '-' ? data.placeEvent : '-'}\n` : '') +
       (isTap ? `• 🎬 *Rencana Tayang*: ${narasiTayang}\n` : '') +
       (isLp ? `• 📅 *Jadwal Acara*  : ⚪ Tidak Masuk Kalender Kegiatan (Kategori LP / Laporan)\n` : '') +
+      (isTap ? `• 📅 *Jadwal Acara*  : ⚪ Tidak Masuk Kalender Kegiatan (Kategori TAP / Video Ucapan)\n` : '') +
+      (isWr ? `• 📅 *Jadwal Acara*  : ⚪ Tidak Masuk Kalender Kegiatan (Kategori WR / Wawancara)\n` : '') +
       (isAuWithoutDate ? `• 📅 *Jadwal Acara*  : ⚪ Belum Masuk Kalender Kegiatan (Kategori AU Tanpa Tanggal Acara)\n` : '') +
       `• 👤 *Nama PIC*      : ${picName}\n` +
       `• 📞 *Nomor PIC*     : ${picPhone}\n` +
@@ -2090,6 +2110,21 @@ export class SuratMasukHandler {
 
     sessionService.setState(session.whatsappNumber, BotState.SURAT_MASUK_FINAL_CONFIRM);
 
+    const confirmPolicy = evaluateSuratAutoEventPolicy({
+      kategori: draft?.jenisSurat,
+      nomorAgenda: draft?.nomorAgenda,
+      dateEvent: ext?.dateEvent,
+    });
+    const confirmJadwalPreviewLine = confirmPolicy.isLpCategory
+      ? `• *Jadwal Acara*   : ⚪ Tidak Masuk Kalender Kegiatan (Kategori LP / Laporan)\n`
+      : confirmPolicy.isTapCategory
+      ? `• *Jadwal Acara*   : ⚪ Tidak Masuk Kalender Kegiatan (Kategori TAP / Video Ucapan)\n`
+      : confirmPolicy.isWrCategory
+      ? `• *Jadwal Acara*   : ⚪ Tidak Masuk Kalender Kegiatan (Kategori WR / Wawancara)\n`
+      : confirmPolicy.isAuWithoutDate
+      ? `• *Jadwal Acara*   : ⚪ Belum Masuk Kalender Kegiatan (Kategori AU Tanpa Tanggal Acara)\n`
+      : '';
+
     const text =
       `📋 *KONFIRMASI FINAL REGISTRASI SURAT*\n\n` +
       `Berikut ringkasan data registrasi yang siap disimpan:\n\n` +
@@ -2102,6 +2137,7 @@ export class SuratMasukHandler {
       (ext?.dateEvent && ext.dateEvent !== '-' ? `• *Tanggal Acara*   : ${ext.dateEvent}\n` : '') +
       (ext?.timeEvent && ext.timeEvent !== '-' ? `• *Jam Acara*       : ${ext.timeEvent}\n` : '') +
       (ext?.placeEvent && ext.placeEvent !== '-' ? `• *Tempat Acara*    : ${ext.placeEvent}\n` : '') +
+      confirmJadwalPreviewLine +
       `• *Nama PIC*       : ${picName}\n` +
       `• *Nomor PIC*      : ${picPhone}\n` +
       `• *Perihal Final*  : ${draft?.finalPerihal}\n` +

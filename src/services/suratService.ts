@@ -29,8 +29,59 @@ export interface SuratRegistrationResult {
   }>;
   isTapCategory?: boolean;
   isLpCategory?: boolean;
+  isWrCategory?: boolean;
+  isAuCategory?: boolean;
   isAuWithoutDate?: boolean;
   narasiPenayangan?: string;
+}
+
+export interface SuratAutoEventPolicy {
+  kategori: string;
+  isLpCategory: boolean;
+  isTapCategory: boolean;
+  isWrCategory: boolean;
+  isAuCategory: boolean;
+  hasValidEventDate: boolean;
+  isAuWithoutDate: boolean;
+  shouldCreateEvent: boolean;
+}
+
+/**
+ * Menentukan apakah surat masuk hasil ekstraksi boleh langsung dimasukkan ke jadwal kegiatan (tabel events).
+ * Aturan bisnis:
+ * - LP (Laporan)      : JANGAN langsung masuk jadwal kegiatan.
+ * - TAP (Video Ucapan): JANGAN langsung masuk jadwal kegiatan.
+ * - WR (Wawancara)    : JANGAN langsung masuk jadwal kegiatan.
+ * - AU (Audiensi)     : Masuk jadwal kegiatan HANYA jika sudah memiliki tanggal acara valid; jika tidak ada tanggal acara, JANGAN masuk jadwal kegiatan.
+ * - Kategori lain (UND, UNR, PH): Langsung masuk jadwal kegiatan.
+ */
+export function evaluateSuratAutoEventPolicy(params: {
+  kategori?: string | null;
+  nomorAgenda?: string | null;
+  dateEvent?: string | null;
+}): SuratAutoEventPolicy {
+  const rawKategori = (params.kategori || '').toUpperCase().trim();
+  const upperAgenda = (params.nomorAgenda || '').toUpperCase();
+
+  const isLpCategory = rawKategori === 'LP' || upperAgenda.includes('/LP/');
+  const isTapCategory = rawKategori === 'TAP' || upperAgenda.includes('/TAP/');
+  const isWrCategory = rawKategori === 'WR' || upperAgenda.includes('/WR/');
+  const isAuCategory = rawKategori === 'AU' || upperAgenda.includes('/AU/');
+
+  const { hasValidStartDate: hasValidEventDate } = parseLetterEventDates(params.dateEvent);
+  const isAuWithoutDate = isAuCategory && !hasValidEventDate;
+  const shouldCreateEvent = !isLpCategory && !isTapCategory && !isWrCategory && !isAuWithoutDate;
+
+  return {
+    kategori: rawKategori || (isLpCategory ? 'LP' : isTapCategory ? 'TAP' : isWrCategory ? 'WR' : isAuCategory ? 'AU' : ''),
+    isLpCategory,
+    isTapCategory,
+    isWrCategory,
+    isAuCategory,
+    hasValidEventDate,
+    isAuWithoutDate,
+    shouldCreateEvent,
+  };
 }
 
 export const LETTER_CATEGORY_MAP: Record<string, bigint> = {
@@ -537,16 +588,25 @@ export class SuratService {
       // ID ditangani otomatis oleh PostgreSQL Sequence (autoincrement) agar selalu sinkron dengan website
       let finalPerihal = draft.finalPerihal || draft.extractedData.perihal || '-';
 
-      // Deteksi kategori surat apakah TAP (Permohonan Video Ucapan / Taping)
+      // Deteksi kategori surat & kebijakan auto-jadwal kegiatan (LP, TAP, WR, dan AU tanpa tanggal ditahan)
       const rawKategori = (
         draft.jenisSurat ||
         draft.extractedData?.kategoriSurat ||
         ''
       ).toUpperCase().trim();
-      const isTapCategory = rawKategori === 'TAP' || (draft.nomorAgenda || '').toUpperCase().includes('/TAP/');
-      const isLpCategory = rawKategori === 'LP' || (draft.nomorAgenda || '').toUpperCase().includes('/LP/');
-      const isAuCategory = rawKategori === 'AU' || (draft.nomorAgenda || '').toUpperCase().includes('/AU/');
-      const isAuWithoutDate = isAuCategory && !hasValidStartDate;
+      const autoEventPolicy = evaluateSuratAutoEventPolicy({
+        kategori: rawKategori,
+        nomorAgenda: draft.nomorAgenda,
+        dateEvent: draft.extractedData.dateEvent,
+      });
+      const {
+        isTapCategory,
+        isLpCategory,
+        isWrCategory,
+        isAuCategory,
+        isAuWithoutDate,
+        shouldCreateEvent,
+      } = autoEventPolicy;
 
       // Khusus kategori TAP, pastikan narasi penayangan ("akan ditayangkan pada ...") disertakan pada perihal jika ada info tanggal
       if (isTapCategory && finalPerihal !== '-' && !finalPerihal.toLowerCase().includes('ditayangkan')) {
@@ -786,13 +846,11 @@ export class SuratService {
 
       // Otomatis masukkan ke jadwal kegiatan (tabel events) walaupun belum ada lembar disposisi
       // Kecuali:
-      // - Kategori LP (Laporan) dan TAP (Video Ucapan)
+      // - Kategori LP (Laporan), TAP (Video Ucapan), dan WR (Wawancara)
       // - Kategori AU (Audiensi) yang tidak mencantumkan tanggal acara
       let createdEvent: any = null;
       let eventTimeStart: Date | null = null;
       let eventTimeFinish: Date | null = null;
-
-      const shouldCreateEvent = !isLpCategory && !isTapCategory && !isAuWithoutDate;
 
       if (shouldCreateEvent) {
         try {
@@ -1012,6 +1070,8 @@ export class SuratService {
         console.log(`[SuratService] Surat ${surat.agenda_number} adalah kategori LP (Laporan). Hanya dimasukkan ke tabel letters, tidak dibuatkan jadwal di tabel events.`);
       } else if (isTapCategory) {
         console.log(`[SuratService] Surat ${surat.agenda_number} adalah kategori TAP (Video Ucapan). Tidak dibuatkan jadwal di tabel events.`);
+      } else if (isWrCategory) {
+        console.log(`[SuratService] Surat ${surat.agenda_number} adalah kategori WR (Wawancara). Hanya disimpan ke tabel letters, tidak dibuatkan jadwal di tabel events.`);
       } else if (isAuWithoutDate) {
         console.log(`[SuratService] Surat ${surat.agenda_number} adalah kategori AU (Audiensi) tanpa tanggal acara. Hanya disimpan ke tabel letters, tidak dibuatkan jadwal di tabel events.`);
       }
@@ -1034,6 +1094,8 @@ export class SuratService {
           ? 'Dokumen Laporan (LP) berhasil disimpan ke arsip surat (tidak dijadwalkan otomatis ke kalender kegiatan).'
           : isTapCategory
           ? 'Surat kategori TAP berhasil disimpan ke sistem (tidak dijadwalkan otomatis ke kalender kegiatan).'
+          : isWrCategory
+          ? 'Surat kategori WR (Wawancara) berhasil disimpan ke arsip surat (tidak dijadwalkan otomatis ke kalender kegiatan).'
           : isAuWithoutDate
           ? 'Surat kategori AU tanpa tanggal acara berhasil disimpan ke arsip surat (belum dimasukkan ke jadwal kegiatan).'
           : 'Surat berhasil disimpan ke sistem.',
@@ -1047,6 +1109,8 @@ export class SuratService {
         conflictingEvents,
         isTapCategory,
         isLpCategory,
+        isWrCategory,
+        isAuCategory,
         isAuWithoutDate,
         narasiPenayangan: isTapCategory
           ? buildNarasiPenayanganTap({

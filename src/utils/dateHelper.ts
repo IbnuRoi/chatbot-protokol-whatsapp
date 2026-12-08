@@ -438,8 +438,17 @@ export function parseIndonesianDateToDate(
     }
   }
 
-  // 5. Fallback ke standard Date parse (hanya jika string tampak seperti ISO/RFC tanggal valid dengan tahun)
-  if (/\b\d{4}\b/.test(clean)) {
+  // 5. Fallback ke standard Date parse (hanya jika string memuat tanggal lengkap eksplisit, bukan angka tahun saja)
+  const looksLikeExplicitFullDate =
+    /^\d{4}-\d{2}-\d{2}(?:[T\s].*)?$/.test(clean) ||
+    /\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+\d{1,2},?\s+\d{4}\b/i.test(
+      clean
+    ) ||
+    /\b\d{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+\d{4}\b/i.test(
+      clean
+    );
+
+  if (looksLikeExplicitFullDate) {
     const fallback = new Date(clean);
     if (!isNaN(fallback.getTime())) {
       return fallback;
@@ -529,19 +538,42 @@ export function parseLetterEventDates(dateEvent?: string | null): {
   endDate: Date | null;
   hasValidStartDate: boolean;
 } {
-  const dateEventRange = parseIndonesianDateEventRange(dateEvent);
+  const trimmed = (dateEvent || '').trim();
+  if (
+    !trimmed ||
+    trimmed === '-' ||
+    /^(?:tidak\s+ada|belum\s+ada|belum\s+ditentukan|menyesuaikan|tentatif|fleksibel|menyusul|kosong|null|undefined)$/i.test(
+      trimmed
+    )
+  ) {
+    return {
+      startDate: null,
+      endDate: null,
+      hasValidStartDate: false,
+    };
+  }
+
+  const dateEventRange = parseIndonesianDateEventRange(trimmed);
   let startDate: Date | null = isValidDate(dateEventRange.startDate) ? dateEventRange.startDate : null;
   const endDate: Date | null = isValidDate(dateEventRange.endDate) ? dateEventRange.endDate : null;
 
-  if (
-    !startDate &&
-    dateEvent &&
-    dateEvent.trim() !== '-' &&
-    !/^(?:tidak\s+ada|belum\s+ada|kosong|null|undefined)$/i.test(dateEvent.trim())
-  ) {
-    const parsed = new Date(dateEvent);
-    if (isValidDate(parsed)) {
-      startDate = parsed;
+  if (!startDate) {
+    // Hanya terima fallback Date native untuk format tanggal lengkap eksplisit (ISO YYYY-MM-DD atau tanggal Inggris lengkap)
+    // agar angka tahun saja ("2026") atau frasa umum tidak salah terbaca sebagai tanggal acara valid.
+    const looksLikeExplicitFullDate =
+      /^\d{4}-\d{2}-\d{2}(?:[T\s].*)?$/.test(trimmed) ||
+      /\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+\d{4}\b/i.test(
+        trimmed
+      ) ||
+      /\b\d{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{4}\b/i.test(
+        trimmed
+      );
+
+    if (looksLikeExplicitFullDate) {
+      const parsed = new Date(trimmed);
+      if (isValidDate(parsed)) {
+        startDate = parsed;
+      }
     }
   }
 
