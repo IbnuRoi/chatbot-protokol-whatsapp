@@ -1274,7 +1274,8 @@ export function isTidakAdaDisposisiCheck(extractedData?: {
  * Memformat judul event di database sesuai arahan disposisi pimpinan (Agendakan vs Mewakili Menteri vs Tidak Ada Disposisi/Pamitkan)
  * dengan template bold di akhir kalimat:
  * - Agendakan: <p>Judul Acara<br />\r\n<strong>(Disposisi Menaker: Agendakan)</strong></p>
- * - Mewakili Menteri: <p>Judul Acara<br />\r\n<strong>(Disposisi Menaker: PEJABAT_DITUNJUK)</strong></p>
+ * - Mewakili Menteri: <p>Judul Acara<br />\r\n<strong>(Disposisi Menaker: Diwakilkan PEJABAT_DITUNJUK mewakili Menteri)</strong></p>
+ * - Mewakili Wakil Menteri: <p>Judul Acara<br />\r\n<strong>(Disposisi Wamen: Diwakilkan PEJABAT_DITUNJUK mewakili Wakil Menteri)</strong></p>
  * - Tidak Ada Disposisi / Pamitkan: <p>Judul Acara<br />\r\n<strong>(Disposisi Menaker: Pamitkan / Tidak Ada Disposisi)</strong></p>
  */
 export function formatEventTitleFromDisposition(
@@ -1287,13 +1288,19 @@ export function formatEventTitleFromDisposition(
   const cleanedTitle = cleanTemplatePrefix(originalTitle) || 'Agenda Kegiatan Protokol';
   const resolvedOfficial = resolvePejabatDitunjuk(pejabatDitunjuk);
 
-  const leaderLabel = /wamen|wakil/i.test(pemberiDisposisi || '') ? 'Disposisi Wamen' : 'Disposisi Menaker';
+  const isWamen = /wamen|wakil/i.test(pemberiDisposisi || '');
+  const leaderLabel = isWamen ? 'Disposisi Wamen' : 'Disposisi Menaker';
+  const mewakiliPhrase = isWamen ? 'mewakili Wakil Menteri' : 'mewakili Menteri';
 
   let suffix = '';
   if (arahanType === 'agendakan') {
     suffix = 'Agendakan';
   } else if (arahanType === 'diwakilkan') {
-    suffix = resolvedOfficial;
+    const officialClean = resolvedOfficial.replace(/^diwakilkan\s+/i, '').trim() || 'Pejabat Terkait';
+    const withMewakili = /\bmewakili\s+(?:wakil\s+)?menteri\b/i.test(officialClean)
+      ? officialClean
+      : `${officialClean} ${mewakiliPhrase}`;
+    suffix = `Diwakilkan ${withMewakili}`;
   } else {
     suffix = suffixText || 'Tidak Ada Disposisi';
   }

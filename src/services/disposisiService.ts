@@ -563,6 +563,10 @@ export class DisposisiService {
             }
           }
 
+          const effectivePemberi =
+            (draft.extractedData.pemberiDisposisi || '').trim() ||
+            (scope === 'WAMEN' ? 'Wakil Menteri Ketenagakerjaan RI' : 'Menteri Ketenagakerjaan RI');
+
           if (isTidakAdaDisposisi) {
             const suffixText = isDipamitkan ? 'Pamitkan' : 'Tidak Ada Disposisi';
             eventPayload.status = 4n; // 4: cancel (Dibatalkan / Pamitkan / Tidak Ada Disposisi)
@@ -570,7 +574,7 @@ export class DisposisiService {
               baseTitle,
               'tidak_ada_disposisi',
               undefined,
-              draft.extractedData.pemberiDisposisi,
+              effectivePemberi,
               suffixText
             );
             eventUpdated = true;
@@ -581,7 +585,7 @@ export class DisposisiService {
             );
           } else if (isMewakili) {
             eventPayload.status = 2n; // 2: Diwakilkan
-            eventPayload.title = formatEventTitleFromDisposition(baseTitle, 'diwakilkan', targetOfficial, draft.extractedData.pemberiDisposisi);
+            eventPayload.title = formatEventTitleFromDisposition(baseTitle, 'diwakilkan', targetOfficial, effectivePemberi);
             eventUpdated = true;
             eventStatusText = 'Diwakilkan';
             eventTitleText = eventPayload.title as string;
@@ -590,7 +594,7 @@ export class DisposisiService {
             );
           } else if (isAgendakan) {
             eventPayload.status = 1n; // 1: onschedule (Diagendakan)
-            eventPayload.title = formatEventTitleFromDisposition(baseTitle, 'agendakan', undefined, draft.extractedData.pemberiDisposisi);
+            eventPayload.title = formatEventTitleFromDisposition(baseTitle, 'agendakan', undefined, effectivePemberi);
             eventUpdated = true;
             eventStatusText = 'onschedule';
             eventTitleText = eventPayload.title as string;
